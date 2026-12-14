@@ -73,10 +73,8 @@ web_modules/
 !.env.example
 
 <<<<<<< HEAD
-# Runtime uploads & local MVP state
+# Runtime uploads
 apps/api/uploads/
-legacy-mvp/data/db.json
-legacy-mvp/data/uploads/
 *.log
 =======
 # parcel-bundler cache (https://parceljs.org/)

@@ -11,7 +11,6 @@ RUN npm ci --workspace=@madhwa/shared --workspace=@madhwa/api --include-workspac
 
 COPY packages/shared packages/shared
 COPY apps/api apps/api
-COPY legacy-mvp legacy-mvp
 
 RUN npm --workspace=@madhwa/shared run build \
  && npm --workspace=@madhwa/api run prisma:generate \

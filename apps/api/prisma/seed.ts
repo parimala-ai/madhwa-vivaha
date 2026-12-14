@@ -12,7 +12,7 @@ async function main() {
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
   const storage = createStorageService(env, uploadsDir);
 
-  const seedJsonPath = path.resolve(process.cwd(), '../../legacy-mvp/data/seed.json');
+  const seedJsonPath = path.resolve(process.cwd(), 'prisma/seed-data/seed.json');
   const seedRaw = await fs.readFile(seedJsonPath, 'utf8');
   const seed = JSON.parse(seedRaw) as {
     users: Array<{ id: string; phone: string; name: string; role: string; city: string; relation: string }>;
@@ -83,8 +83,8 @@ async function main() {
     userIdMap.set(u.id, saved.id);
   }
 
-  // Copy & sanitize Stitch portrait assets once into storage
-  const stitchAssetsDir = path.resolve(process.cwd(), '../../legacy-mvp/public/assets/profiles');
+  // Copy & sanitize portrait assets once into storage
+  const stitchAssetsDir = path.resolve(process.cwd(), 'prisma/seed-data/profiles');
   const photoCache = new Map<string, { storageKey: string; mimeType: string; sizeBytes: number }>();
 
   async function ensureSeedPhoto(webPath: string) {

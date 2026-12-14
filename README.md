@@ -12,7 +12,6 @@ A minimalist, senior-citizen-friendly, admin-moderated matrimony Progressive Web
 | `apps/api` | `@madhwa/api` | **Backend Team** | Fastify + TypeScript REST API, `sharp` photo sanitization, auth, RBAC, audit |
 | `apps/api/prisma` | `@madhwa/api` | **Database Team** | PostgreSQL schema, SQL migrations, and seed scripts |
 | `packages/shared` | `@madhwa/shared` | **Shared (All)** | Zod validation schemas, Indian phone helpers, sorted `GOTRAS`, `MATHAS`, `MOTHER_TONGUES` |
-| `legacy-mvp` | — | Reference only | Archived zero-install PowerShell MVP |
 
 ---
 
@@ -187,3 +186,10 @@ Ensure `.env` and `.env.local` files are never committed (`git status` should ne
 ## 9. Cloud Deployment
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step guide using **Vercel (Web) + Render (API) + Neon (PostgreSQL) + Cloudflare R2 (Photos)** with [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).
+
+---
+
+## 10. Developer Architecture & Requirements Docs
+
+- [docs/requirements.md](docs/requirements.md) — Functional/non-functional requirements, RBAC, privacy rules, and product decisions with rationale.
+- [docs/system_design.md](docs/system_design.md) — Monorepo architecture, engineering trade-offs, Prisma schema/indexes, core sequence flows, REST API table, and security controls.
