@@ -181,3 +181,9 @@ npm run test:api
 ```
 
 Ensure `.env` and `.env.local` files are never committed (`git status` should never list them).
+
+---
+
+## 9. Cloud Deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step guide using **Vercel (Web) + Render (API) + Neon (PostgreSQL) + Cloudflare R2 (Photos)** with [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).

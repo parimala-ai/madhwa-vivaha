@@ -58,7 +58,7 @@ export async function buildApp(opts: BuildAppOptions) {
   const otpProvider = opts.otpProvider ?? createOtpProvider(env);
   const storage = opts.storage ?? createStorageService(env, uploadsDir);
 
-  const app = Fastify({ logger: env.NODE_ENV !== 'test' });
+  const app = Fastify({ logger: env.NODE_ENV !== 'test', trustProxy: true });
   app.decorateRequest('currentUser', null);
 
   await app.register(helmet, {
@@ -350,9 +350,9 @@ export async function buildApp(opts: BuildAppOptions) {
     }
   });
 
-  app.get('/api/photos/:storageKey', async (req, reply) => {
-    const { storageKey } = req.params as { storageKey: string };
-    const decodedKey = decodeURIComponent(storageKey);
+  app.get('/api/photos/*', async (req, reply) => {
+    const rawKey = (req.params as { '*': string })['*'] || '';
+    const decodedKey = decodeURIComponent(rawKey);
 
     const photoRow = await prisma.profilePhoto.findFirst({
       where: { storageKey: decodedKey },
