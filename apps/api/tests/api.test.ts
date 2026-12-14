@@ -1,0 +1,334 @@
+import 'dotenv/config';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import type { AppEnv } from '../src/config/env.js';
+
+const testDbUrl =
+  process.env.TEST_DATABASE_URL ||
+  'postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=public';
+
+const prisma = new PrismaClient({
+  datasources: { db: { url: testDbUrl } }
+});
+
+const testEnv: AppEnv = {
+  NODE_ENV: 'test',
+  PORT: 4099,
+  HOST: '127.0.0.1',
+  DATABASE_URL: testDbUrl,
+  TEST_DATABASE_URL: testDbUrl,
+  SESSION_SECRET: 'vitest-secret-key-at-least-32-characters-long',
+  OTP_MODE: 'demo',
+  STORAGE_MODE: 'local',
+  CORS_ORIGIN: 'http://127.0.0.1:3000'
+};
+
+let tmpUploads = '';
+let app: Awaited<ReturnType<typeof buildApp>>;
+
+async function makeSamplePngBuffer(): Promise<Buffer> {
+  return sharp({
+    create: {
+      width: 64,
+      height: 64,
+      channels: 3,
+      background: { r: 0, g: 70, b: 64 }
+    }
+  })
+    .png()
+    .toBuffer();
+}
+
+describe('Madhwa Vivaha API & Security Integration Tests', () => {
+  beforeAll(async () => {
+    tmpUploads = await fs.mkdtemp(path.join(os.tmpdir(), 'mv-test-uploads-'));
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE TABLE "AuditLog", "Report", "ContactRequest", "ProfilePhoto", "Profile", "Session", "OtpChallenge", "User" RESTART IDENTITY CASCADE'
+    );
+    await prisma.user.createMany({
+      data: [
+        {
+          phone: '+919845022190',
+          phoneDisplay: '+91 98450 22190',
+          name: 'Srikanth Acharya',
+          role: 'MEMBER'
+        },
+        {
+          phone: '+919845000001',
+          phoneDisplay: '+91 98450 00001',
+          name: 'Sri Narahari Rao',
+          role: 'ADMIN'
+        }
+      ]
+    });
+    app = await buildApp({ prisma, env: testEnv, uploadsDir: tmpUploads });
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await prisma.$disconnect();
+    await fs.rm(tmpUploads, { recursive: true, force: true });
+  });
+
+  it('rejects non-Indian or invalid mobile numbers without issuing demo OTP', async () => {
+    for (const bad of ['', '+1 415 555 1234', '1234567890', '5984502219', '98450']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/auth/send-otp',
+        payload: { phone: bad }
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().demoCode).toBeUndefined();
+    }
+  });
+
+  it('requires full name for first-time mobile user and records registration + login audit', async () => {
+    const sendRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/send-otp',
+      payload: { phone: '9988776655' }
+    });
+    expect(sendRes.statusCode).toBe(200);
+    const sendBody = sendRes.json();
+    expect(sendBody.isNewUser).toBe(true);
+    expect(sendBody.demoCode).toMatch(/^\d{6}$/);
+
+    // Missing name rejected
+    const badVerify = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-otp',
+      payload: { phone: '9988776655', code: sendBody.demoCode, name: '' }
+    });
+    expect(badVerify.statusCode).toBe(400);
+
+    // Valid name creates account & sets HttpOnly cookie
+    const okVerify = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-otp',
+      payload: { phone: '9988776655', code: sendBody.demoCode, name: 'Ramesh Kulkarni' }
+    });
+    expect(okVerify.statusCode).toBe(200);
+    expect(okVerify.json().user.name).toBe('Ramesh Kulkarni');
+    expect(okVerify.headers['set-cookie']).toBeDefined();
+  });
+
+  it('enforces upload sanitization, 2-4 photo bounds, private unapproved photos, PII redaction, and admin approval', async () => {
+    // Sign in as Member Srikanth
+    const mOtp = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/send-otp',
+        payload: { phone: '+91 98450 22190' }
+      })
+    ).json();
+    expect(mOtp.isNewUser).toBe(false);
+
+    const mAuth = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/verify-otp',
+        payload: { phone: '+91 98450 22190', code: mOtp.demoCode }
+      })
+    ).json();
+    const memberToken = mAuth.token as string;
+
+    // Upload 2 photos via base64 dataUrl
+    const pngBuf = await makeSamplePngBuffer();
+    const dataUrl = `data:image/png;base64,${pngBuf.toString('base64')}`;
+    const up1 = await app.inject({
+      method: 'POST',
+      url: '/api/uploads',
+      headers: { 'x-session-token': memberToken },
+      payload: { dataUrl }
+    });
+    const up2 = await app.inject({
+      method: 'POST',
+      url: '/api/uploads',
+      headers: { 'x-session-token': memberToken },
+      payload: { dataUrl }
+    });
+    expect(up1.statusCode).toBe(201);
+    expect(up2.statusCode).toBe(201);
+    const key1 = up1.json().storageKey as string;
+    const key2 = up2.json().storageKey as string;
+
+    // Reject profile with only 1 photo
+    const onePhotoRes = await app.inject({
+      method: 'POST',
+      url: '/api/profiles',
+      headers: { 'x-session-token': memberToken },
+      payload: {
+        fullName: 'Ananya Kulkarni',
+        gender: 'BRIDE',
+        age: 26,
+        gotra: 'Kashyapa',
+        matha: 'Uttaradi Matha',
+        education: 'M.Tech',
+        city: 'Bengaluru',
+        bio: 'Simple family-oriented engineer living in Bengaluru.',
+        contactPhone: '+91 98450 41289',
+        residentialAddress: '#42 Basavanagudi Bengaluru 560004',
+        photoKeys: [key1]
+      }
+    });
+    expect(onePhotoRes.statusCode).toBe(400);
+
+    // Create valid profile -> starts as PENDING_ADMIN
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/profiles',
+      headers: { 'x-session-token': memberToken },
+      payload: {
+        fullName: 'Ananya Kulkarni',
+        gender: 'BRIDE',
+        age: 26,
+        gotra: 'Kashyapa',
+        matha: 'Uttaradi Matha',
+        education: 'M.Tech',
+        city: 'Bengaluru',
+        bio: 'Simple family-oriented engineer living in Bengaluru.',
+        contactPhone: '+91 98450 41289',
+        residentialAddress: '#42 Basavanagudi Bengaluru 560004',
+        photoKeys: [key1, key2]
+      }
+    });
+    expect(createRes.statusCode).toBe(201);
+    const displayCode = createRes.json().profile.id as string;
+    expect(createRes.json().profile.status).toBe('PENDING_ADMIN');
+
+    // Another member (Ramesh) cannot see unapproved profile or its photos
+    const rOtp = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/send-otp',
+        payload: { phone: '9988776655' }
+      })
+    ).json();
+    const rAuth = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/verify-otp',
+        payload: { phone: '9988776655', code: rOtp.demoCode }
+      })
+    ).json();
+    const rameshToken = rAuth.token as string;
+
+    const browseBefore = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/profiles',
+        headers: { 'x-session-token': rameshToken }
+      })
+    ).json();
+    expect(browseBefore.profiles.length).toBe(0);
+
+    const unapprovedPhotoRes = await app.inject({
+      method: 'GET',
+      url: `/api/photos/${encodeURIComponent(key1)}`,
+      headers: { 'x-session-token': rameshToken }
+    });
+    expect(unapprovedPhotoRes.statusCode).toBe(403);
+
+    // Member blocked from admin endpoints
+    const memberAdminRes = await app.inject({
+      method: 'GET',
+      url: '/api/admin/queue',
+      headers: { 'x-session-token': rameshToken }
+    });
+    expect(memberAdminRes.statusCode).toBe(403);
+
+    // Admin signs in & approves profile
+    const aOtp = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/send-otp',
+        payload: { phone: '+91 98450 00001' }
+      })
+    ).json();
+    const aAuth = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/verify-otp',
+        payload: { phone: '+91 98450 00001', code: aOtp.demoCode }
+      })
+    ).json();
+    const adminToken = aAuth.token as string;
+
+    const approveProf = await app.inject({
+      method: 'POST',
+      url: `/api/admin/profiles/${displayCode}/decision`,
+      headers: { 'x-session-token': adminToken },
+      payload: { decision: 'APPROVE' }
+    });
+    expect(approveProf.statusCode).toBe(200);
+
+    // Ramesh sees profile in browse & detail, but PII is redacted until contact approved
+    const detailLocked = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/profiles/${displayCode}`,
+        headers: { 'x-session-token': rameshToken }
+      })
+    ).json();
+    expect(detailLocked.profile.contactPhone).toBeNull();
+    expect(detailLocked.profile.residentialAddress).toBeNull();
+
+    // Approved photo now streams cleanly as sanitized WebP
+    const approvedPhotoRes = await app.inject({
+      method: 'GET',
+      url: `/api/photos/${encodeURIComponent(key1)}`,
+      headers: { 'x-session-token': rameshToken }
+    });
+    expect(approvedPhotoRes.statusCode).toBe(200);
+    expect(approvedPhotoRes.headers['content-type']).toBe('image/webp');
+
+    // Ramesh requests contact -> Admin approves -> PII unlocked
+    const contactReqRes = await app.inject({
+      method: 'POST',
+      url: '/api/contact-requests',
+      headers: { 'x-session-token': rameshToken },
+      payload: { targetProfileId: displayCode }
+    });
+    expect(contactReqRes.statusCode).toBe(201);
+    const reqId = contactReqRes.json().request.id as string;
+
+    const approveReqRes = await app.inject({
+      method: 'POST',
+      url: `/api/admin/contact-requests/${reqId}/decision`,
+      headers: { 'x-session-token': adminToken },
+      payload: { decision: 'APPROVE' }
+    });
+    expect(approveReqRes.statusCode).toBe(200);
+
+    const detailUnlocked = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/profiles/${displayCode}`,
+        headers: { 'x-session-token': rameshToken }
+      })
+    ).json();
+    expect(detailUnlocked.profile.canSeeContact).toBe(true);
+    expect(detailUnlocked.profile.contactPhone).toBe('+91 98450 41289');
+    expect(detailUnlocked.profile.residentialAddress).toBe('#42 Basavanagudi Bengaluru 560004');
+
+    // Audit & Analytics reflects users, logins, profile views, and events
+    const auditRes = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/admin/audit',
+        headers: { 'x-session-token': adminToken }
+      })
+    ).json();
+    expect(auditRes.analytics.totalUsers).toBe(3);
+    expect(auditRes.analytics.totalLogins).toBeGreaterThanOrEqual(4);
+    expect(auditRes.analytics.totalProfileViews).toBeGreaterThanOrEqual(2);
+    expect(auditRes.events.some((e: { action: string }) => e.action === 'USER_REGISTERED')).toBe(
+      true
+    );
+  });
+});

@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  MEMBER
+  ADMIN
+}
+
+enum Gender {
+  BRIDE
+  GROOM
+}
+
+enum ProfileStatus {
+  PENDING_ADMIN
+  APPROVED
+  DECLINED
+  SUSPENDED
+}
+
+enum ContactRequestStatus {
+  PENDING_ADMIN
+  APPROVED
+  HELD
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+}
+
+model User {
+  id                String           @id @default(cuid())
+  phone             String           @unique
+  phoneDisplay      String
+  name              String
+  role              Role             @default(MEMBER)
+  city              String           @default("Bengaluru")
+  relation          String           @default("Verified Community Member")
+  consentAcceptedAt DateTime         @default(now())
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  sessions        Session[]
+  profiles        Profile[]        @relation("ProfileOwner")
+  reviewedProfiles Profile[]       @relation("ProfileReviewer")
+  contactRequests ContactRequest[] @relation("ContactRequester")
+  reviewedRequests ContactRequest[] @relation("ContactReviewer")
+  reports         Report[]         @relation("ReportAuthor")
+  auditLogs       AuditLog[]
+}
+
+model OtpChallenge {
+  id         String    @id @default(cuid())
+  phone      String
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt(sort: Desc)])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Profile {
+  id                 String        @id @default(cuid())
+  displayCode        String        @unique
+  ownerUserId        String
+  fullName           String
+  gender             Gender
+  age                Int
+  height             String
+  gotra              String
+  matha              String
+  nakshatraRashi     String        @default("Not specified")
+  motherTongue       String        @default("Kannada")
+  languagesSpoken    String        @default("Kannada, English")
+  education          String
+  profession         String        @default("")
+  city               String
+  familyOrigin       String        @default("")
+  bio                String
+  fatherName         String        @default("")
+  fatherOccupation   String        @default("")
+  fatherCity         String        @default("")
+  motherName         String        @default("")
+  motherOccupation   String        @default("")
+  motherCity         String        @default("")
+  contactPhone       String
+  residentialAddress String
+  status             ProfileStatus @default(PENDING_ADMIN)
+  addressVerified    Boolean       @default(false)
+  phoneVerified      Boolean       @default(false)
+  reviewedByUserId   String?
+  reviewedAt         DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  owner           User             @relation("ProfileOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  reviewedBy      User?            @relation("ProfileReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  photos          ProfilePhoto[]
+  contactRequests ContactRequest[]
+  reports         Report[]
+
+  @@index([status, city, matha, gotra, age])
+  @@index([ownerUserId])
+}
+
+model ProfilePhoto {
+  id         String   @id @default(cuid())
+  profileId  String
+  storageKey String
+  sortOrder  Int
+  mimeType   String
+  sizeBytes  Int
+  createdAt  DateTime @default(now())
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, sortOrder])
+}
+
+model ContactRequest {
+  id                String               @id @default(cuid())
+  requesterUserId   String
+  targetProfileId   String
+  requesterRelation String               @default("Verified Community Member")
+  note              String               @default("")
+  status            ContactRequestStatus @default(PENDING_ADMIN)
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  requester  User    @relation("ContactRequester", fields: [requesterUserId], references: [id], onDelete: Cascade)
+  target     Profile @relation(fields: [targetProfileId], references: [id], onDelete: Cascade)
+  reviewedBy User?   @relation("ContactReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([requesterUserId, targetProfileId])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+model Report {
+  id               String       @id @default(cuid())
+  profileId        String
+  reporterUserId   String
+  reason           String
+  status           ReportStatus @default(OPEN)
+  resolutionAction String?
+  resolvedAt       DateTime?
+  createdAt        DateTime     @default(now())
+
+  profile  Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  reporter User    @relation("ReportAuthor", fields: [reporterUserId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt(sort: Desc)])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  userName  String
+  userPhone String
+  userRole  String
+  action    String
+  targetId  String   @default("")
+  details   String
+  ipAddress String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+}

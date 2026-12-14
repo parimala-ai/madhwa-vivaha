@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build & TypeScript outputs
+.next/
+dist/
+build/
+*.tsbuildinfo
+apps/web/next-env.d.ts
+
+# Environment secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Runtime uploads & local MVP state
+apps/api/uploads/
+legacy-mvp/data/db.json
+legacy-mvp/data/uploads/
+*.log
