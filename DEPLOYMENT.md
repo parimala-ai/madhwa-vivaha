@@ -8,7 +8,7 @@ This guide deploys **Madhwa Vivaha** for 24/7 public/tester access on **Vercel +
 
 1. Sign up at [neon.tech](https://neon.tech) and create a new project (`madhwa-vivaha`).
 2. Choose the closest region to your testers (e.g., AWS Asia Pacific **Mumbai** or **Singapore**).
-3. Copy the **Connection String** (`postgresql://...?sslmode=require`). This is your production `DATABASE_URL`.
+3. Copy the **Connection String** (`postgresql://...?sslmode=require`) and append `&schema=vivaha.prod` so production tables live in the `vivaha.prod` schema instead of `public` (`postgresql://...?sslmode=require&schema=vivaha.prod`). This is your production `DATABASE_URL`.
 
 ---
 
@@ -30,7 +30,7 @@ This guide deploys **Madhwa Vivaha** for 24/7 public/tester access on **Vercel +
 2. Sign up at [render.com](https://render.com) → **New +** → **Blueprint** → connect `parimala-ai/madhwa-vivaha`.
    Render automatically reads `render.yaml` (`buildCommand`, `startCommand`, `/api/health` check, and `SESSION_SECRET` auto-generation).
 3. Fill in the prompted environment variables:
-   - `DATABASE_URL`: Your Neon connection string
+   - `DATABASE_URL`: Your Neon connection string ending with `&schema=vivaha.prod`
    - `CORS_ORIGIN`: Temporarily `*` (once Vercel deploys in Step 5, update this to `https://<your-vercel-app>.vercel.app`)
    - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
 4. Wait for the Render service to go **Live**, and copy its URL (e.g. `https://madhwa-vivaha-api.onrender.com`).
@@ -46,7 +46,7 @@ From your local terminal (pointing at the Neon DB and Cloudflare R2 bucket), run
 
 ```powershell
 # Windows PowerShell
-$env:DATABASE_URL="postgresql://...your-neon-url..."
+$env:DATABASE_URL="postgresql://...your-neon-url...?sslmode=require&schema=vivaha.prod"
 $env:STORAGE_MODE="r2"
 $env:R2_ACCOUNT_ID="your-r2-account-id"
 $env:R2_ACCESS_KEY_ID="your-r2-access-key"

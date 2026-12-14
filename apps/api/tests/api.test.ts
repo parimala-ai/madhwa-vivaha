@@ -10,7 +10,12 @@ import type { AppEnv } from '../src/config/env.js';
 
 const testDbUrl =
   process.env.TEST_DATABASE_URL ||
-  'postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=public';
+  'postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=vivaha.test';
+
+const testSchema = new URL(testDbUrl).searchParams.get('schema') || 'vivaha.test';
+if (!/^[a-zA-Z0-9_.]+$/.test(testSchema)) {
+  throw new Error(`Invalid test schema name: ${testSchema}`);
+}
 
 const prisma = new PrismaClient({
   datasources: { db: { url: testDbUrl } }
@@ -48,7 +53,7 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
   beforeAll(async () => {
     tmpUploads = await fs.mkdtemp(path.join(os.tmpdir(), 'mv-test-uploads-'));
     await prisma.$executeRawUnsafe(
-      'TRUNCATE TABLE "AuditLog", "Report", "ContactRequest", "ProfilePhoto", "Profile", "Session", "OtpChallenge", "User" RESTART IDENTITY CASCADE'
+      `TRUNCATE TABLE "${testSchema}"."AuditLog", "${testSchema}"."Report", "${testSchema}"."ContactRequest", "${testSchema}"."ProfilePhoto", "${testSchema}"."Profile", "${testSchema}"."Session", "${testSchema}"."OtpChallenge", "${testSchema}"."User" RESTART IDENTITY CASCADE`
     );
     await prisma.user.createMany({
       data: [

@@ -47,10 +47,10 @@ Database developers manage the PostgreSQL schema (`apps/api/prisma/schema.prisma
    ```bash
    cp apps/api/.env.example apps/api/.env
    ```
-   Update `DATABASE_URL` and `TEST_DATABASE_URL` if your Postgres username/password/port differs:
+   This project avoids PostgreSQL's `public` schema in favor of dedicated schemas (`vivaha.dev`, `vivaha.test`, and `vivaha.prod`). Update `DATABASE_URL` and `TEST_DATABASE_URL` if your Postgres username/password/port differs:
    ```env
-   DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha?schema=public"
-   TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=public"
+   DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha?schema=vivaha.dev"
+   TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=vivaha.test"
    ```
 3. **Generate Prisma Client & apply migrations:**
    ```bash
@@ -60,12 +60,12 @@ Database developers manage the PostgreSQL schema (`apps/api/prisma/schema.prisma
    Also sync the test database schema:
    ```bash
    # Bash / macOS / Linux
-   DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=public" npx --workspace=@madhwa/api prisma db push --skip-generate
+   DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=vivaha.test" npx --workspace=@madhwa/api prisma migrate deploy
    ```
    ```powershell
    # Windows PowerShell
-   $env:DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=public"
-   npx.cmd --workspace=@madhwa/api prisma db push --skip-generate
+   $env:DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=vivaha.test"
+   npx.cmd --workspace=@madhwa/api prisma migrate deploy
    ```
 4. **Seed initial Madhwa community profiles, users, and audit logs:**
    ```bash

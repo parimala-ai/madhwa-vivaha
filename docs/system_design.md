@@ -40,7 +40,7 @@ flowchart LR
 | **Server-Side `sharp` Sanitization + Private Photo Gate** | Upload buffer verified via `sharp().metadata()`, auto-rotated, resized `<=1200px`, stripped of EXIF/GPS, encoded as WebP `84%`; served via `/api/photos/*` | Direct browser-to-S3 presigned PUTs or public bucket URLs | Direct uploads skip server byte inspection and risk leaking raw smartphone GPS coordinates embedded in JPEG EXIF tags. Routing `/api/photos/*` through Fastify enforces `APPROVED` status / draft-owner / admin checks before returning bytes (local) or issuing short-lived 15-minute signed R2 URLs. |
 | **Presenter-Level PII Redaction** | `presentProfileSummary` & `presentProfileDetail` set `contactPhone: null` and `residentialAddress: null` unless authorized | Filtering or hiding phone/address only in React components | Prevents scraping unapproved contact details from raw JSON network responses. |
 | **Provider Interfaces (`IOtpProvider`, `IStorageService`)** | Strategy pattern toggled by `OTP_MODE` (`demo`/`msg91`) and `STORAGE_MODE` (`local`/`r2`) | Hardcoding cloud SDKs | Zero-dependency local development and deterministic automated testing (`vitest`) with zero cloud cost, while production switches purely via environment variables. |
-| **PostgreSQL + Prisma vs. JSON File Store** | Relational schema with composite indexes and Prisma transactions | File-based JSON (`db.json`) | Provides ACID atomicity (e.g., report resolution + profile suspension in `prisma.$transaction`), indexed browse filtering, and SQL aggregations for admin analytics. |
+| **PostgreSQL + Prisma vs. JSON File Store** | Relational schema with composite indexes, dedicated environment schemas (`vivaha.dev`, `vivaha.test`, `vivaha.prod`), and Prisma transactions | File-based JSON (`db.json`) or using default `public` schema | Provides ACID atomicity (e.g., report resolution + profile suspension in `prisma.$transaction`), indexed browse filtering, SQL analytics, and schema isolation away from PostgreSQL's default `public` schema. |
 | **Wildcard Photo Route & `trustProxy: true`** | Fastify configured with `trustProxy: true` and wildcard `GET /api/photos/*` | Fastify default (`trustProxy: false`) and single-segment `:storageKey` | Multi-segment storage keys like `uploads/<userId>/<uuid>.webp` risk path-matching issues across Next.js rewrites if `%2F` is decoded in transit; `trustProxy: true` ensures `req.ip` logs real client IPs behind Render/Vercel proxies for rate limiting and audit logs. |
 
 ---
@@ -162,7 +162,8 @@ stateDiagram-v2
 Recommended cloud deployment (Option 1, documented in [DEPLOYMENT.md](../DEPLOYMENT.md)):
 - **Frontend (`apps/web`) on Vercel:** Uses [vercel.json](../apps/web/vercel.json) to install workspace dependencies from monorepo root and build `@madhwa/shared` + `@madhwa/web`. Configured with `API_INTERNAL_URL` pointing to the Render service URL (read at `next build` time by `next.config.ts`).
 - **Backend (`apps/api`) on Render:** Defined via [render.yaml](../render.yaml) (Node runtime) or [Dockerfile](../apps/api/Dockerfile), running `npx prisma migrate deploy` on boot and exposing `/api/health`.
-- **Database on Neon PostgreSQL:** Managed Postgres 17 via TLS `DATABASE_URL`.
+- **Database on Neon PostgreSQL:** Managed Postgres 17 via TLS `DATABASE_URL` targeting the `vivaha.prod` schema (`&schema=vivaha.prod`).
+- **Environment Schema Isolation:** Avoids `public` across all environments (`vivaha.dev` for local development, `vivaha.test` for Vitest integration tests, and `vivaha.prod` for production).
 - **Object Storage on Cloudflare R2:** Private S3-compatible bucket (`STORAGE_MODE=r2`).
 
 ### Environment Reference (`apps/api/src/config/env.ts`)
@@ -170,8 +171,8 @@ Recommended cloud deployment (Option 1, documented in [DEPLOYMENT.md](../DEPLOYM
 | :--- | :--- | :--- |
 | `NODE_ENV` | `development` | Enables `secure` cookies in `production`; disables rate-limit and verbose Fastify logging in `test`. |
 | `PORT` / `HOST` | `4000` / `0.0.0.0` | HTTP bind settings for Fastify (`server.ts`). |
-| `DATABASE_URL` | Required | PostgreSQL connection string for Prisma. |
-| `TEST_DATABASE_URL` | Optional | Separate PostgreSQL database used by `tests/api.test.ts` (truncates tables cleanly during tests). |
+| `DATABASE_URL` | Required | PostgreSQL connection string for Prisma (`?schema=vivaha.dev` in dev, `&schema=vivaha.prod` in production). |
+| `TEST_DATABASE_URL` | Optional | Test PostgreSQL connection string used by `tests/api.test.ts` (`?schema=vivaha.test`). |
 | `SESSION_SECRET` | Min 16 chars | HMAC signing secret for `Session` token hashes and `OtpChallenge` code hashes. |
 | `OTP_MODE` | `demo` | `demo` returns `demoCode` in API payload (fixed `482910` for 3 seeded demo numbers); `msg91` triggers live SMS via `MSG91_*`. |
 | `STORAGE_MODE` | `local` | `local` saves WebPs to `apps/api/uploads`; `r2` uploads to Cloudflare R2 and returns 15-minute presigned GET URLs. |
