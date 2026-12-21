@@ -15,18 +15,18 @@ services:
       - key: OTP_MODE
         value: demo
       - key: STORAGE_MODE
-        value: r2
+        value: supabase
       - key: DATABASE_URL
         sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: CORS_ORIGIN
         sync: false
-      - key: R2_ACCOUNT_ID
+      - key: STORAGE_MODE
+        value: supabase
+      - key: SUPABASE_URL
         sync: false
-      - key: R2_ACCESS_KEY_ID
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
-      - key: R2_BUCKET_NAME
-        sync: false
+      - key: SUPABASE_BUCKET_NAME
+        value: madhwa-vivaha-photos
