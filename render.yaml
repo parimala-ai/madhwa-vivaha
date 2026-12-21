@@ -1,10 +1,11 @@
+
 services:
   - type: web
     name: madhwa-vivaha-api
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm ci && npm --workspace=@madhwa/shared run build && npm --workspace=@madhwa/api run prisma:generate && npm --workspace=@madhwa/api run build
+    buildCommand: npm ci --include=dev && npm --workspace=@madhwa/shared run build && npm --workspace=@madhwa/api run prisma:generate && npm --workspace=@madhwa/api run build
     startCommand: npm --workspace=@madhwa/api run prisma:deploy && npm --workspace=@madhwa/api run start
     healthCheckPath: /api/health
     envVars:
@@ -15,18 +16,16 @@ services:
       - key: OTP_MODE
         value: demo
       - key: STORAGE_MODE
-        value: r2
+        value: supabase
       - key: DATABASE_URL
         sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: CORS_ORIGIN
         sync: false
-      - key: R2_ACCOUNT_ID
+      - key: SUPABASE_URL
         sync: false
-      - key: R2_ACCESS_KEY_ID
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
-      - key: R2_BUCKET_NAME
-        sync: false
+      - key: SUPABASE_BUCKET_NAME
+        value: madhwa-vivaha-photos
