@@ -62,7 +62,8 @@ erDiagram
 ```
 
 ### Core Tables & Key Constraints
-- **`User`**: `phone` (`@unique`, normalized `+91XXXXXXXXXX`), `phoneDisplay`, `name`, `role` (`MEMBER | ADMIN`), `consentAcceptedAt`.
+- **`RegistrationRequest`**: `phone` (`@unique`), `phoneDisplay`, `name`, `referredBy`, `status` (`PENDING_ADMIN | APPROVED | DECLINED`), `reviewedByUserId`, `reviewedAt`. Indexed on `[status, createdAt(sort: Desc)]`.
+- **`User`**: `phone` (`@unique`, normalized `+91XXXXXXXXXX`), `phoneDisplay`, `name`, `role` (`MEMBER | ADMIN`), `consentAcceptedAt`. Only created when seeded or when a `RegistrationRequest` is approved by an `ADMIN`.
 - **`OtpChallenge`**: `phone`, `codeHash`, `attempts` (max 5), `expiresAt`, `consumedAt`. Indexed by `@@index([phone, createdAt(sort: Desc)])`.
 - **`Session`**: `tokenHash` (`@unique`), `userId`, `userAgent`, `ipAddress`, `expiresAt`. Cascades on user deletion; indexed on `[userId]` and `[expiresAt]`.
 - **`Profile`**: `displayCode` (`@unique`, sequential `MV-xxxx` starting after `MV-1047`), `ownerUserId`, `gender` (`BRIDE | GROOM`), `age`, `gotra`, `matha`, `status` (`PENDING_ADMIN | APPROVED | DECLINED | SUSPENDED`), `addressVerified`, `phoneVerified`, `contactPhone`, `residentialAddress`, `reviewedByUserId`. Composite browse index `@@index([status, city, matha, gotra, age])` and `@@index([ownerUserId])`.
@@ -83,27 +84,22 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant SMS as IOtpProvider (demo/msg91)
 
+    C->>API: POST /api/auth/signup-request { phone, name, referredBy? }
+    API->>DB: Upsert RegistrationRequest (PENDING_ADMIN) & log SIGNUP_REQUESTED
+    API-->>C: 201 Admin (Ashwini) will contact you for verification
+
+    Note over C,DB: After Admin approves RegistrationRequest -> User row created
+
     C->>API: POST /api/auth/send-otp { phone }
-    API->>API: Validate & normalize Indian mobile (+91XXXXXXXXXX)
-    API->>DB: Lookup User by phone -> determine isNewUser
+    API->>DB: Verify User exists (403 LOGIN_BLOCKED_UNAPPROVED if not!)
     API->>DB: Insert OtpChallenge (HMAC codeHash, 5m TTL)
     API->>SMS: sendOtp(phone, code)
-    API->>DB: writeAuditLog(OTP_REQUESTED)
-    API-->>C: { ok, phone, isNewUser, demoCode? }
+    API-->>C: { ok, phone, demoCode? }
 
-    C->>API: POST /api/auth/verify-otp { phone, code, name? }
-    API->>DB: Fetch latest unconsumed, unexpired OtpChallenge
-    alt Invalid / Expired / attempts >= 5
-        API->>DB: Increment attempts & writeAuditLog(LOGIN_FAILED)
-        API-->>C: 400 Invalid or expired 6-digit SMS code
-    else Valid code
-        opt isNewUser
-            API->>API: Require name.trim().length >= 2
-            API->>DB: Create User (role=MEMBER) & log USER_REGISTERED
-        end
-        API->>DB: Mark OtpChallenge consumed, create Session (14d), log LOGIN_SUCCESS
-        API-->>C: Set-Cookie mv_session (httpOnly) + { user, token, adminCounts }
-    end
+    C->>API: POST /api/auth/verify-otp { phone, code }
+    API->>DB: Verify User & latest unexpired OtpChallenge
+    API->>DB: Mark OtpChallenge consumed, create Session (14d), log LOGIN_SUCCESS
+    API-->>C: Set-Cookie mv_session (httpOnly) + { user, token, adminCounts }
 ```
 
 ### 4.2 Photo Upload, Sanitization & Private Serving
@@ -127,20 +123,22 @@ stateDiagram-v2
 | Domain | Method & Path | Auth | Behavior |
 | :--- | :--- | :--- | :--- |
 | **Health** | `GET /api/health` | Public | Runs `SELECT 1` DB check and returns `{ ok, service, otpMode }`. |
-| **Auth** | `POST /api/auth/send-otp` | Public | Validates Indian phone, creates `OtpChallenge`, sends OTP, returns `isNewUser` (and `demoCode` in demo mode). |
-| **Auth** | `POST /api/auth/verify-otp` | Public | Verifies OTP, creates first-time user if needed, creates `Session`, sets `mv_session` cookie. |
+| **Auth** | `POST /api/auth/signup-request` | Public | Submits `RegistrationRequest` (`phone`, `name`, optional `referredBy`) for admin verification. |
+| **Auth** | `POST /api/auth/send-otp` | Public (Approved Only) | Rejects unapproved numbers (`403`); creates `OtpChallenge` and sends OTP for approved users. |
+| **Auth** | `POST /api/auth/verify-otp` | Public (Approved Only) | Verifies OTP for approved `User`, creates `Session`, sets `mv_session` cookie. |
 | **Auth** | `GET /api/auth/me` | `requireAuth` | Returns active `user` and `adminCounts`. |
 | **Auth** | `POST /api/auth/logout` | Optional | Deletes matching DB `Session`, writes `LOGOUT` audit, clears cookie. |
 | **Media** | `POST /api/uploads` | `requireAuth` | Validates, strips EXIF, converts image to WebP, returns `storageKey` & photo URL. |
-| **Media** | `GET /api/photos/*` | Conditional | Gates unapproved/draft photos (`403`), serves local stream or 15m signed R2 redirect. |
-| **Profiles** | `GET /api/profiles` | Optional | Queries `APPROVED` profiles with filters; redacts PII unless authorized; logs `SEARCH_FILTERED` for signed-in users. |
-| **Profiles** | `GET /api/profiles/:code` | Conditional | Returns profile details (`403` if unapproved and viewer is not owner/admin); logs `PROFILE_VIEWED`. |
+| **Media** | `GET /api/photos/*` | `requireAuth` + Gate | Gates unapproved/draft photos (`403`), serves local stream or 15m signed R2 redirect. |
+| **Profiles** | `GET /api/profiles` | `requireAuth` | Queries `APPROVED` profiles with filters; redacts PII unless authorized; logs `SEARCH_FILTERED`. |
+| **Profiles** | `GET /api/profiles/:code` | `requireAuth` + Gate | Returns profile details (`403` if unapproved and viewer is not owner/admin); logs `PROFILE_VIEWED`. |
 | **Profiles** | `POST /api/profiles` | `requireAuth` | Validates payload & photo ownership (`2–4` unique photos), assigns `MV-xxxx`, inserts as `PENDING_ADMIN`. |
 | **Profiles** | `PUT /api/profiles/:code` | `requireAuth` | Allows profile owner (non-`SUSPENDED`) or `ADMIN` to edit fields and replace/reorder `2–4` unique photos; resets non-admin edits to `PENDING_ADMIN`, deletes unreferenced removed photos, and logs `PROFILE_UPDATED`. |
 | **Requests** | `POST /api/contact-requests` | `requireAuth` | Creates (or returns active duplicate) `PENDING_ADMIN` request against an `APPROVED` profile. |
 | **Requests** | `GET /api/my-requests` | `requireAuth` | Returns requester's contact requests (with PII unlocked only when `APPROVED`) and user's submitted profiles. |
 | **Reports** | `POST /api/reports` | `requireAuth` | Creates an `OPEN` report on any profile and logs `PROFILE_REPORTED`. |
-| **Admin** | `GET /api/admin/queue` | `requireAdmin` | Lists `PENDING_ADMIN` profiles (unredacted), `PENDING_ADMIN` contacts, `OPEN` reports, and badge counts. |
+| **Admin** | `GET /api/admin/queue` | `requireAdmin` | Lists `PENDING_ADMIN` sign-up requests, profiles (unredacted), contacts, `OPEN` reports, and badge counts. |
+| **Admin** | `POST /api/admin/registrations/:id/decision` | `requireAdmin` | Approves sign-up (creates `MEMBER` account) or declines (`DECLINED`). |
 | **Admin** | `POST /api/admin/profiles/:code/decision` | `requireAdmin` | Approves (`APPROVED` + sets verified flags) or declines (`DECLINED`) a profile. |
 | **Admin** | `POST /api/admin/contact-requests/:id/decision` | `requireAdmin` | Approves (`APPROVED`) or holds (`HELD`) a contact request. |
 | **Admin** | `POST /api/admin/reports/:id/resolve` | `requireAdmin` | Atomically resolves report (`DISMISS` or `SUSPEND_PROFILE` -> sets `Profile.status = SUSPENDED`). |

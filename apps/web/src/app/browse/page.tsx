@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { GOTRAS, MATHAS, REPORT_REASONS } from '@madhwa/shared';
 import { apiFetch, type AdminCounts, type ProfileSummary } from '@/lib/api';
 import { useApp } from '@/lib/context';
-import { BottomNav, ThemeToggleButton } from '@/components/Shell';
+import { BottomNav, SignOutButton, ThemeToggleButton } from '@/components/Shell';
 
 export default function BrowsePage() {
   const router = useRouter();
@@ -124,6 +124,7 @@ export default function BrowsePage() {
             </span>
             <span>Filters</span>
           </button>
+          <SignOutButton />
         </div>
       </header>
 

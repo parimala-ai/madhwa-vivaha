@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch, type AdminCounts, type MyContactRequest, type ProfileDetail } from '@/lib/api';
 import { useApp } from '@/lib/context';
-import { BottomNav, ThemeToggleButton } from '@/components/Shell';
+import { BottomNav, SignOutButton, ThemeToggleButton } from '@/components/Shell';
 
 export default function RequestsPage() {
   const router = useRouter();
@@ -55,6 +55,7 @@ export default function RequestsPage() {
             </span>
             <span>Add</span>
           </Link>
+          <SignOutButton />
         </div>
       </header>
 
@@ -203,7 +204,7 @@ export default function RequestsPage() {
         <section className="tint-box" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span className="t-label-md">Need Help or Want to Report Abuse?</span>
-            <span className="t-body-md">Reach Sri Narahari Rao (Community Admin)</span>
+            <span className="t-body-md">Reach Ashwini (Community Admin)</span>
           </div>
           <Link href="/about" className="btn btn-primary btn-sm">
             Helpdesk

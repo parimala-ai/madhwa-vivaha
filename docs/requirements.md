@@ -11,7 +11,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 ### User Roles
 | Role | Capabilities |
 | :--- | :--- |
-| **Guest (Unauthenticated)** | Browse `APPROVED` profiles (with contact phone and residential address redacted), view approved profile photos, and initiate Indian mobile OTP login. |
+| **Guest (Unauthenticated)** | Access Sign In and Sign Up request form (`POST /api/auth/signup-request`). Closed-community profile directory and photos are blocked (`401`/`403`) until verified and signed in. |
 | **Member (`MEMBER`)** | All guest capabilities plus: submit new family/candidate profiles (`PENDING_ADMIN`), upload 2–4 photos, request contact details for approved profiles, track own submitted profiles and contact requests, and report inaccurate/closed profiles. |
 | **Administrator (`ADMIN`)** | All member capabilities plus: inspect unapproved/pending profiles (including unredacted phone and address), approve or decline profiles, approve or hold contact requests, resolve or dismiss abuse reports (with atomic profile suspension), and query the full audit & analytics console. |
 
@@ -21,8 +21,8 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 
 ### FR-1: Indian Mobile Authentication & First-Time Onboarding
 - **FR-1.1 Indian Number Validation:** Login MUST accept only valid Indian 10-digit mobile numbers starting with `6`, `7`, `8`, or `9` (allowing optional `+91`, `91`, `0`, spaces, hyphens, or parentheses, normalized to `+91XXXXXXXXXX` and formatted as `+91 XXXXX XXXXX`).
-- **FR-1.2 Gated OTP Trigger:** The UI and API MUST NOT generate or reveal a Demo OTP or trigger SMS delivery unless a valid Indian mobile number is submitted.
-- **FR-1.3 First-Time Registration Name Capture:** When `POST /api/auth/send-otp` detects a mobile number not yet in `User`, it flags `isNewUser: true`. Verification (`POST /api/auth/verify-otp`) MUST reject first-time users unless a full name of at least 2 characters is supplied.
+- **FR-1.2 Closed-Community OTP Gate:** `POST /api/auth/send-otp` and `POST /api/auth/verify-otp` MUST reject any unregistered/unapproved mobile number (`403`) without issuing or sending an OTP.
+- **FR-1.3 Admin-Moderated Sign Up Request:** New prospective members MUST submit the Sign Up form (`POST /api/auth/signup-request`) with valid Indian mobile number, Full Name (`>= 2` chars), and optional **Referred By Name**. Upon submit, the UI informs them that Community Admin will contact them on the provided number for verification. Only after an `ADMIN` approves the request (`POST /api/admin/registrations/:id/decision`) is their `User` account created so they can log in via OTP.
 - **FR-1.4 OTP Expiry & Attempt Limit:** OTP challenges expire after **5 minutes** and lock out after **5 failed verification attempts**.
 - **FR-1.5 Session Persistence:** Successful verification issues a 14-day `httpOnly` cookie session (`mv_session`) and records consent timestamp (`consentAcceptedAt`) for new users.
 
@@ -59,15 +59,16 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 - **FR-5.2 Report Resolution:** Admins resolve open reports (`POST /api/admin/reports/:id/resolve`) as either `DISMISS` or `SUSPEND_PROFILE`. Choosing `SUSPEND_PROFILE` MUST atomically mark the report `RESOLVED` and set the target profile's status to `SUSPENDED`.
 
 ### FR-6: Admin Moderation, Audit Trail & Analytics
-- **FR-6.1 Moderation Queue (`/admin`):** Returns pending profiles (with unredacted contact/address for verification), pending contact requests (with requester phone/relation), open reports, and badge counts (`pendingProfiles`, `pendingContacts`, `openReports`, `totalPending`).
+- **FR-6.1 Moderation Queue (`/admin`):** Returns pending sign-up requests (with clickable mobile and optional `referredBy`), pending profiles (with unredacted contact/address for verification), pending contact requests (with requester phone/relation), open reports, and badge counts (`pendingRegistrations`, `pendingProfiles`, `pendingContacts`, `openReports`, `totalPending`).
 - **FR-6.2 Moderation Actions:**
+  - Sign-Up Requests: `APPROVE` (creates verified `MEMBER` account so user can sign in with OTP) or `DECLINE`.
   - Profiles: `APPROVE` (sets `status = APPROVED`, `addressVerified = true`, `phoneVerified = true`) or `DECLINE` (`status = DECLINED`).
   - Contact Requests: `APPROVE` (unlocks PII for requester) or `HOLD` (`status = HELD`).
 - **FR-6.3 Comprehensive Audit Trail:** Every key event MUST be written to `AuditLog` with user snapshot (`userId`, `userName`, `userPhone`, `userRole`), `action`, `targetId`, `details`, and client `ipAddress`:
-  - Auth: `OTP_REQUESTED`, `USER_REGISTERED`, `LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`
+  - Auth: `SIGNUP_REQUESTED`, `OTP_REQUESTED`, `LOGIN_BLOCKED_UNAPPROVED`, `LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`
   - Discovery: `SEARCH_FILTERED`, `PROFILE_VIEWED`
   - Submissions & Privacy: `PHOTO_UPLOADED`, `PROFILE_CREATED`, `PROFILE_UPDATED`, `CONTACT_REQUESTED`, `PROFILE_REPORTED`
-  - Admin Decisions: `ADMIN_PROFILE_DECISION`, `ADMIN_CONTACT_DECISION`, `ADMIN_REPORT_RESOLVED`
+  - Admin Decisions: `ADMIN_REGISTRATION_DECISION`, `ADMIN_PROFILE_DECISION`, `ADMIN_CONTACT_DECISION`, `ADMIN_REPORT_RESOLVED`
 - **FR-6.4 Analytics Console:** `GET /api/admin/audit` aggregates platform metrics (total users, total logins, unique logged-in users, total profile views, profile counts by status, contact request counts, open reports, total audit events), top 5 viewed profiles, per-user login/action summaries, and filterable audit logs (by category `ALL`/`AUTH`/`VIEWS`/`CONTACTS`/`PROFILES`/`ADMIN` and keyword search).
 
 ---
@@ -86,7 +87,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 | Decision | Choice Made | Why This Decision Was Made |
 | :--- | :--- | :--- |
 | **Login Mechanism** | Mobile number + 6-digit OTP only (no passwords/emails) | Parents and senior elders in the community struggle with password rules and email recovery; Indian mobile numbers are universal and directly tie accounts to traceable phone identities. |
-| **Mandatory Indian Mobile Gate** | Block OTP generation for invalid numbers; require `name` for new numbers | Prevents spam sign-ups or unidentifiable "demo user" sessions in admin audit logs; guarantees every registered user has both a verified-format phone and a real name. |
+| **Closed-Community Sign-Up Approval** | Block OTP for unknown numbers; require Sign Up (`phone`, `name`, optional `referredBy`) + Admin approval before `User` creation | Prevents strangers from self-registering or browsing community profiles unverified; lets the admin call and verify new families on their mobile number first. |
 | **Mandatory Dual Approval** | Both new profiles AND contact requests require `ADMIN` sign-off | Prevents fake/troll listings from going live and stops scrapers or unsolicited callers from harvesting phone numbers and residential addresses merely by signing up. |
 | **2–4 Photo Bound** | Hard minimum of 2, maximum of 4 photos per profile | Single-photo listings reduce trust for families evaluating alliances, while >4 photos bloat storage and mobile bandwidth. |
 | **Sorted Gotra & Hindi Addition** | Alphabetically sort `GOTRAS` & `MOTHER_TONGUES` (with Hindi added) | Faster scanning for elders across all regions (including North/Central Indian Madhwa families speaking Hindi alongside Kannada/Telugu/Tamil/Marathi/Tulu). |

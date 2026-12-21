@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/context';
-import { ThemeToggleButton } from '@/components/Shell';
+import { SignOutButton, ThemeToggleButton } from '@/components/Shell';
 
 export default function AboutPage() {
   const router = useRouter();
@@ -25,7 +25,10 @@ export default function AboutPage() {
             <span className="t-label-md muted">Community trust &amp; admin helpdesk</span>
           </div>
         </div>
-        <ThemeToggleButton />
+        <div className="header-actions">
+          <ThemeToggleButton />
+          <SignOutButton />
+        </div>
       </header>
 
       <main className="main-content">
@@ -74,7 +77,7 @@ export default function AboutPage() {
               </span>
               <div>
                 <div className="t-label-sm muted">Lead Community Admin</div>
-                <div className="t-body-lg">Sri Narahari Rao</div>
+                <div className="t-body-lg">Ashwini</div>
               </div>
             </div>
             <div className="divider-top" style={{ display: 'flex', gap: 10 }}>
@@ -94,7 +97,13 @@ export default function AboutPage() {
               </span>
               <div>
                 <div className="t-label-sm muted">Admin Helpline (Mon–Sat, 10 AM – 6 PM)</div>
-                <div className="t-mono tabular-nums">+91 80 2661 4820</div>
+                <a
+                  href="tel:+918897613936"
+                  className="t-mono primary-text tabular-nums"
+                  style={{ textDecoration: 'none' }}
+                >
+                  +91 88976 13936
+                </a>
               </div>
             </div>
             <div className="divider-top" style={{ display: 'flex', gap: 10 }}>
@@ -104,7 +113,7 @@ export default function AboutPage() {
               <div>
                 <div className="t-label-sm muted">Office Address</div>
                 <div className="t-body-md">
-                  Sri Raghavendra Seva Trust, #18, Bull Temple Road, Basavanagudi, Bengaluru 560004
+                  S317, Nandi Meraki, Tejaswini Nagar, Off Bannerghatta road, Dodda Kammanahalli 560076
                 </div>
               </div>
             </div>

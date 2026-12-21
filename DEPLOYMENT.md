@@ -82,9 +82,9 @@ npm.cmd --workspace=@madhwa/api run prisma:seed
 1. Open `https://<your-app>.vercel.app` on Android Chrome / iOS Safari.
 2. Verify PWA install prompt / "Add to Home Screen" works (now served over HTTPS).
 3. Test:
-   - First-time registration with a 10-digit Indian mobile number (`6–9...`) + Name + Demo OTP
-   - Uploading 2–4 real phone photos (`Add Profile`) → confirm it does not appear in Browse until approved
-   - Signing in as Demo Admin (`+91 98450 00001`, OTP `482910`) → approve profile & check **Audit & Analytics**
+   - Attempting Sign In with an unregistered Indian mobile number → confirm OTP is blocked (`403`)
+   - Submitting **Sign Up** (`phone`, `name`, optional `referredBy`) → confirm admin-contact confirmation screen
+   - Signing in as Demo Admin (`+91 88976 13936`, OTP `482910`) → approve the Sign-Up & profile, and check **Audit & Analytics**
 
 ---
 
@@ -95,7 +95,7 @@ npm.cmd --workspace=@madhwa/api run prisma:seed
    - `OTP_MODE` = `msg91`
    - `MSG91_AUTH_KEY` = `<your-key>`
    - `MSG91_TEMPLATE_ID` = `<your-template-id>`
-3. Update the demo Admin phone (`+91 98450 00001`) in PostgreSQL `User` table to your real community admin's mobile number before inviting the wider community.
+3. Verify the Community Admin account (`+91 88976 13936`, Ashwini) in PostgreSQL `User` table is the only `ADMIN` before inviting the wider community.
 
 ---
 

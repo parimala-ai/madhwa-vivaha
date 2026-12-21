@@ -169,8 +169,8 @@ npm --workspace=@madhwa/shared run build
 ## 7. Demo Login Accounts (`OTP_MODE="demo"`)
 
 - **Member (`MEMBER`):** `+91 98450 22190` — OTP: `482910` (Srikanth Acharya)
-- **Admin (`ADMIN`):** `+91 98450 00001` — OTP: `482910` (Sri Narahari Rao)
-- **New User Flow:** Enter any unused 10-digit Indian mobile number starting with `6–9`; the UI will prompt for **Your Full Name \*** alongside the generated demo SMS code.
+- **Admin (`ADMIN`):** `+91 88976 13936` — OTP: `482910` (Ashwini)
+- **New User Sign-Up Flow (Closed Community):** Unregistered numbers cannot obtain an OTP directly; prospective members submit the **Sign Up** tab (`phone`, `name`, optional `referredBy`), and an `ADMIN` approves the request under **Admin → Sign-Ups** before they can sign in.
 
 ---
 

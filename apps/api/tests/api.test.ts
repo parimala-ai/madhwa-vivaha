@@ -53,7 +53,7 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
   beforeAll(async () => {
     tmpUploads = await fs.mkdtemp(path.join(os.tmpdir(), 'mv-test-uploads-'));
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "${testSchema}"."AuditLog", "${testSchema}"."Report", "${testSchema}"."ContactRequest", "${testSchema}"."ProfilePhoto", "${testSchema}"."Profile", "${testSchema}"."Session", "${testSchema}"."OtpChallenge", "${testSchema}"."User" RESTART IDENTITY CASCADE`
+      `TRUNCATE TABLE "${testSchema}"."AuditLog", "${testSchema}"."Report", "${testSchema}"."ContactRequest", "${testSchema}"."ProfilePhoto", "${testSchema}"."Profile", "${testSchema}"."RegistrationRequest", "${testSchema}"."Session", "${testSchema}"."OtpChallenge", "${testSchema}"."User" RESTART IDENTITY CASCADE`
     );
     await prisma.user.createMany({
       data: [
@@ -64,9 +64,9 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
           role: 'MEMBER'
         },
         {
-          phone: '+919845000001',
-          phoneDisplay: '+91 98450 00001',
-          name: 'Sri Narahari Rao',
+          phone: '+918897613936',
+          phoneDisplay: '+91 88976 13936',
+          name: 'Ashwini',
           role: 'ADMIN'
         }
       ]
@@ -92,7 +92,82 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     }
   });
 
-  it('requires full name for first-time mobile user and records registration + login audit', async () => {
+  it('blocks unapproved logins/browsing and enforces Sign Up -> Admin approval before OTP login', async () => {
+    // Unauthenticated browse is blocked in closed community
+    const guestBrowse = await app.inject({ method: 'GET', url: '/api/profiles' });
+    expect(guestBrowse.statusCode).toBe(401);
+
+    // Unregistered mobile cannot get OTP
+    const blockedBeforeSignup = await app.inject({
+      method: 'POST',
+      url: '/api/auth/send-otp',
+      payload: { phone: '9988776655' }
+    });
+    expect(blockedBeforeSignup.statusCode).toBe(403);
+    expect(blockedBeforeSignup.json().demoCode).toBeUndefined();
+
+    // Submit Sign Up request with optional Referred By
+    const signupRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/signup-request',
+      payload: {
+        phone: '9988776655',
+        name: 'Ramesh Kulkarni',
+        referredBy: 'Srikanth Acharya'
+      }
+    });
+    expect(signupRes.statusCode).toBe(201);
+    expect(signupRes.json().status).toBe('PENDING_ADMIN');
+    expect(signupRes.json().message).toContain('Ashwini');
+
+    // Pending mobile still blocked from OTP until admin approves
+    const blockedPending = await app.inject({
+      method: 'POST',
+      url: '/api/auth/send-otp',
+      payload: { phone: '9988776655' }
+    });
+    expect(blockedPending.statusCode).toBe(403);
+    expect(blockedPending.json().demoCode).toBeUndefined();
+
+    // Admin signs in, reviews pending sign-up queue, and approves Ramesh
+    const aOtp = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/send-otp',
+        payload: { phone: '+91 88976 13936' }
+      })
+    ).json();
+    const aAuth = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/verify-otp',
+        payload: { phone: '+91 88976 13936', code: aOtp.demoCode }
+      })
+    ).json();
+    const adminToken = aAuth.token as string;
+
+    const queueRes = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/admin/queue',
+        headers: { 'x-session-token': adminToken }
+      })
+    ).json();
+    const rameshReq = queueRes.pendingRegistrations.find(
+      (r: { phone: string }) => r.phone === '+91 98450 00001' || r.phone === '+91 99887 76655'
+    );
+    expect(rameshReq).toBeDefined();
+    expect(rameshReq.referredBy).toBe('Srikanth Acharya');
+
+    const approveReg = await app.inject({
+      method: 'POST',
+      url: `/api/admin/registrations/${rameshReq.id}/decision`,
+      headers: { 'x-session-token': adminToken },
+      payload: { decision: 'APPROVE' }
+    });
+    expect(approveReg.statusCode).toBe(200);
+
+    // Approved member can now obtain OTP & sign in with HttpOnly cookie
     const sendRes = await app.inject({
       method: 'POST',
       url: '/api/auth/send-otp',
@@ -100,22 +175,12 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     });
     expect(sendRes.statusCode).toBe(200);
     const sendBody = sendRes.json();
-    expect(sendBody.isNewUser).toBe(true);
     expect(sendBody.demoCode).toMatch(/^\d{6}$/);
 
-    // Missing name rejected
-    const badVerify = await app.inject({
-      method: 'POST',
-      url: '/api/auth/verify-otp',
-      payload: { phone: '9988776655', code: sendBody.demoCode, name: '' }
-    });
-    expect(badVerify.statusCode).toBe(400);
-
-    // Valid name creates account & sets HttpOnly cookie
     const okVerify = await app.inject({
       method: 'POST',
       url: '/api/auth/verify-otp',
-      payload: { phone: '9988776655', code: sendBody.demoCode, name: 'Ramesh Kulkarni' }
+      payload: { phone: '9988776655', code: sendBody.demoCode }
     });
     expect(okVerify.statusCode).toBe(200);
     expect(okVerify.json().user.name).toBe('Ramesh Kulkarni');
@@ -252,14 +317,14 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
       await app.inject({
         method: 'POST',
         url: '/api/auth/send-otp',
-        payload: { phone: '+91 98450 00001' }
+        payload: { phone: '+91 88976 13936' }
       })
     ).json();
     const aAuth = (
       await app.inject({
         method: 'POST',
         url: '/api/auth/verify-otp',
-        payload: { phone: '+91 98450 00001', code: aOtp.demoCode }
+        payload: { phone: '+91 88976 13936', code: aOtp.demoCode }
       })
     ).json();
     const adminToken = aAuth.token as string;
@@ -332,9 +397,12 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     expect(auditRes.analytics.totalUsers).toBe(3);
     expect(auditRes.analytics.totalLogins).toBeGreaterThanOrEqual(4);
     expect(auditRes.analytics.totalProfileViews).toBeGreaterThanOrEqual(2);
-    expect(auditRes.events.some((e: { action: string }) => e.action === 'USER_REGISTERED')).toBe(
+    expect(auditRes.events.some((e: { action: string }) => e.action === 'SIGNUP_REQUESTED')).toBe(
       true
     );
+    expect(
+      auditRes.events.some((e: { action: string }) => e.action === 'ADMIN_REGISTRATION_DECISION')
+    ).toBe(true);
 
     // Non-owner cannot edit someone else's profile
     const nonOwnerEdit = await app.inject({

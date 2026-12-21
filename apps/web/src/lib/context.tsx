@@ -17,6 +17,7 @@ interface AppContextValue {
 }
 
 const DEFAULT_COUNTS: AdminCounts = {
+  pendingRegistrations: 0,
   pendingProfiles: 0,
   pendingContacts: 0,
   openReports: 0,

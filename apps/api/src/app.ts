@@ -15,8 +15,10 @@ import {
   formatIndianPhoneDisplay,
   normalizeIndianPhone,
   profileDecisionSchema,
+  registrationDecisionSchema,
   reportResolveSchema,
   sendOtpSchema,
+  signupRequestSchema,
   updateProfileSchema,
   verifyOtpSchema
 } from '@madhwa/shared';
@@ -105,7 +107,68 @@ export async function buildApp(opts: BuildAppOptions) {
     return { ok: true, service: 'madhwa-vivaha-api', otpMode: env.OTP_MODE };
   });
 
-  // --- AUTH ---
+  // --- AUTH & CLOSED-COMMUNITY SIGN-UP ---
+  app.post('/api/auth/signup-request', async (req, reply) => {
+    const parsed = signupRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ error: parsed.error.issues[0]?.message || 'Invalid sign-up details.' });
+    }
+    const normPhone = normalizeIndianPhone(parsed.data.phone);
+    if (!normPhone) {
+      return reply.code(400).send({
+        error: 'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).'
+      });
+    }
+    const displayPhone = formatIndianPhoneDisplay(normPhone);
+    const existingUser = await prisma.user.findUnique({ where: { phone: normPhone } });
+    if (existingUser) {
+      return reply.code(409).send({
+        error: 'This mobile number is already approved. Please switch to Sign In.'
+      });
+    }
+
+    const cleanName = parsed.data.name.trim();
+    const cleanReferredBy = (parsed.data.referredBy || '').trim();
+
+    const saved = await prisma.registrationRequest.upsert({
+      where: { phone: normPhone },
+      update: {
+        phoneDisplay: displayPhone,
+        name: cleanName,
+        referredBy: cleanReferredBy,
+        status: 'PENDING_ADMIN',
+        reviewedByUserId: null,
+        reviewedAt: null
+      },
+      create: {
+        phone: normPhone,
+        phoneDisplay: displayPhone,
+        name: cleanName,
+        referredBy: cleanReferredBy,
+        status: 'PENDING_ADMIN'
+      }
+    });
+
+    await writeAuditLog(prisma, {
+      fallbackPhone: displayPhone,
+      action: 'SIGNUP_REQUESTED',
+      targetId: saved.id,
+      details: `Sign-up request by ${cleanName} (${displayPhone})${cleanReferredBy ? ` • Referred by: ${cleanReferredBy}` : ''}`,
+      ipAddress: req.ip
+    });
+
+    return reply.code(201).send({
+      ok: true,
+      phone: displayPhone,
+      name: saved.name,
+      referredBy: saved.referredBy,
+      status: saved.status,
+      message: `Thank you! Community Admin (Ashwini) will contact you on ${displayPhone} for verification before activating your access.`
+    });
+  });
+
   app.post('/api/auth/send-otp', async (req, reply) => {
     const parsed = sendOtpSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -119,7 +182,29 @@ export async function buildApp(opts: BuildAppOptions) {
     }
     const displayPhone = formatIndianPhoneDisplay(normPhone);
     const existingUser = await prisma.user.findUnique({ where: { phone: normPhone } });
-    const isNewUser = !existingUser;
+
+    if (!existingUser) {
+      const regReq = await prisma.registrationRequest.findUnique({ where: { phone: normPhone } });
+      await writeAuditLog(prisma, {
+        fallbackPhone: displayPhone,
+        action: 'LOGIN_BLOCKED_UNAPPROVED',
+        targetId: regReq?.id ?? '',
+        details: `Blocked OTP request for unapproved mobile ${displayPhone} (status: ${regReq?.status ?? 'NONE'})`,
+        ipAddress: req.ip
+      });
+
+      const msg =
+        regReq?.status === 'PENDING_ADMIN'
+          ? 'Your sign-up request is awaiting admin approval. Ashwini will contact you on this number for verification.'
+          : regReq?.status === 'DECLINED'
+            ? 'Your registration request was not approved. Please contact Community Admin (Ashwini).'
+            : 'Closed community access: please sign up first so our admin can contact you for verification.';
+
+      return reply.code(403).send({
+        error: msg,
+        registrationStatus: regReq?.status ?? 'NONE'
+      });
+    }
 
     const code = generateOtpCode(normPhone, env.OTP_MODE);
     const codeHash = hashOtpCode(normPhone, code, env.SESSION_SECRET);
@@ -138,14 +223,14 @@ export async function buildApp(opts: BuildAppOptions) {
       user: existingUser,
       fallbackPhone: displayPhone,
       action: 'OTP_REQUESTED',
-      details: `Requested ${env.OTP_MODE} SMS OTP for ${displayPhone}${isNewUser ? ' (new mobile)' : ''}`,
+      details: `Requested ${env.OTP_MODE} SMS OTP for ${displayPhone}`,
       ipAddress: req.ip
     });
 
     return {
       ok: true,
       phone: displayPhone,
-      isNewUser,
+      isNewUser: false,
       otpMode: env.OTP_MODE,
       ...(delivery.demoCode ? { demoCode: delivery.demoCode } : {}),
       message: delivery.demoCode ? 'Demo SMS code generated.' : 'SMS code sent.'
@@ -162,6 +247,19 @@ export async function buildApp(opts: BuildAppOptions) {
       return reply.code(400).send({ error: 'Valid Indian mobile number is required.' });
     }
     const displayPhone = formatIndianPhoneDisplay(normPhone);
+
+    const user = await prisma.user.findUnique({ where: { phone: normPhone } });
+    if (!user) {
+      await writeAuditLog(prisma, {
+        fallbackPhone: displayPhone,
+        action: 'LOGIN_BLOCKED_UNAPPROVED',
+        details: `Blocked OTP verification for unapproved mobile ${displayPhone}`,
+        ipAddress: req.ip
+      });
+      return reply.code(403).send({
+        error: 'Account not approved yet. Please submit Sign Up and wait for admin verification.'
+      });
+    }
 
     const challenge = await prisma.otpChallenge.findFirst({
       where: {
@@ -181,41 +279,13 @@ export async function buildApp(opts: BuildAppOptions) {
         });
       }
       await writeAuditLog(prisma, {
+        user,
         fallbackPhone: displayPhone,
         action: 'LOGIN_FAILED',
         details: `Invalid or expired SMS code entered for ${displayPhone}`,
         ipAddress: req.ip
       });
       return reply.code(400).send({ error: 'Invalid or expired 6-digit SMS code.' });
-    }
-
-    let user = await prisma.user.findUnique({ where: { phone: normPhone } });
-    let isFirstTime = false;
-
-    if (!user) {
-      const candidateName = (parsed.data.name || '').trim();
-      if (candidateName.length < 2) {
-        return reply.code(400).send({
-          error: 'First-time registration: please enter your full name (at least 2 characters).'
-        });
-      }
-      isFirstTime = true;
-      user = await prisma.user.create({
-        data: {
-          phone: normPhone,
-          phoneDisplay: displayPhone,
-          name: candidateName,
-          role: 'MEMBER',
-          consentAcceptedAt: new Date()
-        }
-      });
-      await writeAuditLog(prisma, {
-        user,
-        action: 'USER_REGISTERED',
-        targetId: user.id,
-        details: `First-time registration completed by ${user.name} (${displayPhone})`,
-        ipAddress: req.ip
-      });
     }
 
     await prisma.otpChallenge.update({
@@ -264,7 +334,7 @@ export async function buildApp(opts: BuildAppOptions) {
         city: user.city,
         relation: user.relation
       },
-      isNewUser: isFirstTime,
+      isNewUser: false,
       adminCounts
     };
   });
@@ -351,7 +421,7 @@ export async function buildApp(opts: BuildAppOptions) {
     }
   });
 
-  app.get('/api/photos/*', async (req, reply) => {
+  app.get('/api/photos/*', { preHandler: requireAuth }, async (req, reply) => {
     const rawKey = (req.params as { '*': string })['*'] || '';
     const decodedKey = decodeURIComponent(rawKey);
 
@@ -394,7 +464,7 @@ export async function buildApp(opts: BuildAppOptions) {
   });
 
   // --- PROFILES ---
-  app.get('/api/profiles', async (req) => {
+  app.get('/api/profiles', { preHandler: requireAuth }, async (req) => {
     const q = req.query as Record<string, string | undefined>;
     const viewer = req.currentUser;
 
@@ -515,7 +585,7 @@ export async function buildApp(opts: BuildAppOptions) {
     };
   });
 
-  app.get('/api/profiles/:code', async (req, reply) => {
+  app.get('/api/profiles/:code', { preHandler: requireAuth }, async (req, reply) => {
     const { code } = req.params as { code: string };
     const viewer = req.currentUser;
     const profile = await prisma.profile.findFirst({
@@ -914,26 +984,39 @@ export async function buildApp(opts: BuildAppOptions) {
   // --- ADMIN ROUTES ---
   app.get('/api/admin/queue', { preHandler: requireAdmin }, async (req) => {
     const admin = req.currentUser!;
-    const [pendingProfiles, pendingContacts, openReports, counts] = await Promise.all([
-      prisma.profile.findMany({
-        where: { status: 'PENDING_ADMIN' },
-        include: { photos: { orderBy: { sortOrder: 'asc' } } },
-        orderBy: { createdAt: 'asc' }
-      }),
-      prisma.contactRequest.findMany({
-        where: { status: 'PENDING_ADMIN' },
-        include: { requester: true, target: true },
-        orderBy: { createdAt: 'asc' }
-      }),
-      prisma.report.findMany({
-        where: { status: 'OPEN' },
-        include: { profile: true, reporter: true },
-        orderBy: { createdAt: 'asc' }
-      }),
-      getAdminCounts(prisma)
-    ]);
+    const [pendingRegistrations, pendingProfiles, pendingContacts, openReports, counts] =
+      await Promise.all([
+        prisma.registrationRequest.findMany({
+          where: { status: 'PENDING_ADMIN' },
+          orderBy: { createdAt: 'asc' }
+        }),
+        prisma.profile.findMany({
+          where: { status: 'PENDING_ADMIN' },
+          include: { photos: { orderBy: { sortOrder: 'asc' } } },
+          orderBy: { createdAt: 'asc' }
+        }),
+        prisma.contactRequest.findMany({
+          where: { status: 'PENDING_ADMIN' },
+          include: { requester: true, target: true },
+          orderBy: { createdAt: 'asc' }
+        }),
+        prisma.report.findMany({
+          where: { status: 'OPEN' },
+          include: { profile: true, reporter: true },
+          orderBy: { createdAt: 'asc' }
+        }),
+        getAdminCounts(prisma)
+      ]);
 
     return {
+      pendingRegistrations: pendingRegistrations.map((reg) => ({
+        id: reg.id,
+        name: reg.name,
+        phone: reg.phoneDisplay,
+        referredBy: reg.referredBy,
+        status: reg.status,
+        createdAt: reg.createdAt.toISOString()
+      })),
       pendingProfiles: await Promise.all(
         pendingProfiles.map((p) => presentProfileDetail(p, admin, null, storage))
       ),
@@ -960,6 +1043,72 @@ export async function buildApp(opts: BuildAppOptions) {
       counts
     };
   });
+
+  app.post(
+    '/api/admin/registrations/:id/decision',
+    { preHandler: requireAdmin },
+    async (req, reply) => {
+      const admin = req.currentUser!;
+      const { id } = req.params as { id: string };
+      const parsed = registrationDecisionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Decision must be APPROVE or DECLINE.' });
+      }
+
+      const reg = await prisma.registrationRequest.findUnique({ where: { id } });
+      if (!reg) {
+        return reply.code(404).send({ error: 'Sign-up request not found.' });
+      }
+
+      const isApprove = parsed.data.decision === 'APPROVE';
+      const relation = reg.referredBy
+        ? `Referred by ${reg.referredBy}`
+        : 'Verified Community Member';
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const savedReg = await tx.registrationRequest.update({
+          where: { id: reg.id },
+          data: {
+            status: isApprove ? 'APPROVED' : 'DECLINED',
+            reviewedByUserId: admin.id,
+            reviewedAt: new Date()
+          }
+        });
+        if (isApprove) {
+          await tx.user.upsert({
+            where: { phone: reg.phone },
+            update: {
+              phoneDisplay: reg.phoneDisplay,
+              name: reg.name,
+              relation
+            },
+            create: {
+              phone: reg.phone,
+              phoneDisplay: reg.phoneDisplay,
+              name: reg.name,
+              role: 'MEMBER',
+              relation,
+              consentAcceptedAt: new Date()
+            }
+          });
+        }
+        return savedReg;
+      });
+
+      await writeAuditLog(prisma, {
+        user: admin,
+        action: 'ADMIN_REGISTRATION_DECISION',
+        targetId: updated.id,
+        details: `Admin ${parsed.data.decision} sign-up for ${updated.name} (${updated.phoneDisplay})${updated.referredBy ? ` [Referred by: ${updated.referredBy}]` : ''}`,
+        ipAddress: req.ip
+      });
+
+      return {
+        registration: updated,
+        counts: await getAdminCounts(prisma)
+      };
+    }
+  );
 
   app.post('/api/admin/profiles/:code/decision', { preHandler: requireAdmin }, async (req, reply) => {
     const admin = req.currentUser!;

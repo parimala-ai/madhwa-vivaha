@@ -185,12 +185,13 @@ Run these checks on your mobile phone after every deployment before telling stak
 3. **Demo Login (Member):**
    - Tap Login → enter `+91 98450 22190` → OTP `482910`.
    - Open a profile → confirm phone and address show as **Protected** until requested/approved.
-4. **First-Time New User Login:**
-   - Log out → enter an unused Indian number (e.g., `9876543210`) → verify it asks for **Full Name** + shows the 6-digit demo OTP.
+4. **Closed-Community Sign-Up Gate:**
+   - Try signing in with an unregistered Indian number (e.g., `9876543210`) → confirm OTP is blocked.
+   - Switch to **Sign Up**, enter Mobile Number + Full Name + optional Referred By → confirm it shows that Community Admin (Ashwini) will contact the provided number for verification.
 5. **Add / Edit Profile & Photos:**
-   - Go to **Add** (or open a submitted profile → **Edit & Manage Photos**), upload 2 photos, remove one, upload a replacement, and save → confirm it enters **Pending Admin Approval** (`status = PENDING_ADMIN`).
+   - Sign in as Member (`+91 98450 22190`), go to **Add** (or open a submitted profile → **Edit & Manage Photos**), upload 2 photos, remove one, upload a replacement, and save → confirm it enters **Pending Admin Approval** (`status = PENDING_ADMIN`).
 6. **Admin Approval & Audit Check:**
-   - Log in as Admin (`+91 98450 00001`, OTP `482910`) → open **Admin** tab → approve a pending item → open **Audit & Analytics** tab and confirm your recent login and profile actions appear in the log.
+   - Log in as Admin (`+91 88976 13936`, OTP `482910`) → open **Admin** tab → approve the pending Sign-Up and profile → open **Audit & Analytics** tab and confirm your recent actions appear in the log.
 
 ---
 
@@ -216,5 +217,5 @@ Right now, `render.yaml` deploys with `OTP_MODE=demo` so testers can sign in wit
    - `OTP_MODE` = `msg91`
    - `MSG91_AUTH_KEY` = *(your MSG91 key)*
    - `MSG91_TEMPLATE_ID` = *(your DLT template ID)*
-3. **Replace the Demo Admin account phone:** Connect to Neon (`vivaha.prod` schema) and change `+91 98450 00001` in `"vivaha.prod"."User"` to your real Community Admin's mobile number (or promote their real account to `role = 'ADMIN'` and demote `+91 98450 00001` to `'MEMBER'`).
+3. **Verify Admin Accounts:** Connect to Neon (`vivaha.prod` schema) and verify Ashwini (`+91 88976 13936`) is the intended `ADMIN` in `"vivaha.prod"."User"` (and no unintended test accounts have `role = 'ADMIN'`).
 4. Remove or archive any dummy test profiles via the Admin panel so only genuine community profiles remain visible.

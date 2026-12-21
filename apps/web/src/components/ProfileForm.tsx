@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { GOTRAS, MATHAS, MOTHER_TONGUES } from '@madhwa/shared';
 import { apiFetch, type AdminCounts, type ProfileDetail } from '@/lib/api';
 import { useApp } from '@/lib/context';
-import { ThemeToggleButton } from '@/components/Shell';
+import { SignOutButton, ThemeToggleButton } from '@/components/Shell';
 
 interface UploadedItem {
   storageKey: string;
@@ -183,7 +183,10 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
               <span className="t-label-md muted">{submittedProfile.id}</span>
             </div>
           </div>
-          <ThemeToggleButton />
+          <div className="header-actions">
+            <ThemeToggleButton />
+            <SignOutButton />
+          </div>
         </header>
         <main className="main-content">
           <div
@@ -241,7 +244,10 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
             </span>
           </div>
         </div>
-        <ThemeToggleButton />
+        <div className="header-actions">
+          <ThemeToggleButton />
+          <SignOutButton />
+        </div>
       </header>
 
       <main className="main-content">

@@ -10,7 +10,16 @@ import {
   type ProfileDetail
 } from '@/lib/api';
 import { useApp } from '@/lib/context';
-import { BottomNav, ThemeToggleButton } from '@/components/Shell';
+import { BottomNav, SignOutButton, ThemeToggleButton } from '@/components/Shell';
+
+interface AdminRegistrationItem {
+  id: string;
+  name: string;
+  phone: string;
+  referredBy: string;
+  status: string;
+  createdAt: string;
+}
 
 interface AdminContactItem {
   id: string;
@@ -48,7 +57,8 @@ export default function AdminPage() {
   const router = useRouter();
   const { user, authLoading, adminCounts, setAdminCounts, logout, showToast } = useApp();
 
-  const [tab, setTab] = useState<'profiles' | 'contacts' | 'reports' | 'audit'>('profiles');
+  const [tab, setTab] = useState<'registrations' | 'profiles' | 'contacts' | 'reports' | 'audit'>('registrations');
+  const [pendingRegistrations, setPendingRegistrations] = useState<AdminRegistrationItem[]>([]);
   const [pendingProfiles, setPendingProfiles] = useState<ProfileDetail[]>([]);
   const [pendingContacts, setPendingContacts] = useState<AdminContactItem[]>([]);
   const [openReports, setOpenReports] = useState<AdminReportItem[]>([]);
@@ -61,11 +71,13 @@ export default function AdminPage() {
     if (!user || user.role !== 'ADMIN') return;
     try {
       const data = await apiFetch<{
+        pendingRegistrations: AdminRegistrationItem[];
         pendingProfiles: ProfileDetail[];
         pendingContacts: AdminContactItem[];
         openReports: AdminReportItem[];
         counts: AdminCounts;
       }>('/api/admin/queue');
+      setPendingRegistrations(data.pendingRegistrations);
       setPendingProfiles(data.pendingProfiles);
       setPendingContacts(data.pendingContacts);
       setOpenReports(data.openReports);
@@ -106,6 +118,27 @@ export default function AdminPage() {
       if (tab === 'audit') loadAudit();
     }
   }, [authLoading, user, router, tab, loadQueue, loadAudit]);
+
+  async function handleRegistrationDecision(id: string, decision: 'APPROVE' | 'DECLINE') {
+    try {
+      const res = await apiFetch<{ counts: AdminCounts }>(
+        `/api/admin/registrations/${encodeURIComponent(id)}/decision`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ decision })
+        }
+      );
+      setAdminCounts(res.counts);
+      showToast(
+        decision === 'APPROVE'
+          ? 'Member approved! They can now sign in with OTP.'
+          : 'Sign-up request declined.'
+      );
+      await loadQueue();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Decision failed.');
+    }
+  }
 
   async function handleProfileDecision(code: string, decision: 'APPROVE' | 'DECLINE') {
     try {
@@ -175,7 +208,7 @@ export default function AdminPage() {
               You are currently signed in as <strong>{user?.name || 'Member'}</strong>.
             </p>
             <p className="t-body-md muted">
-              To enter Admin view, sign out and log in with Admin mobile <span className="t-mono tabular-nums">+91 98450 00001</span> via SMS OTP.
+              To enter Admin view, sign out and log in with an authorized Admin mobile number via SMS OTP.
             </p>
             <button
               type="button"
@@ -209,11 +242,20 @@ export default function AdminPage() {
         <div className="header-actions">
           <ThemeToggleButton />
           <span className="badge badge-secondary tabular-nums">{adminCounts.totalPending} Pending</span>
+          <SignOutButton label="Sign Out" />
         </div>
       </header>
 
       <main className="main-content">
         <div role="tablist" className="segmented-2x2">
+          <button
+            type="button"
+            role="tab"
+            className={`seg-btn ${tab === 'registrations' ? 'active' : ''}`}
+            onClick={() => setTab('registrations')}
+          >
+            Sign-Ups ({pendingRegistrations.length})
+          </button>
           <button
             type="button"
             role="tab"
@@ -241,12 +283,71 @@ export default function AdminPage() {
           <button
             type="button"
             role="tab"
+            style={{ gridColumn: '1 / -1' }}
             className={`seg-btn ${tab === 'audit' ? 'active' : ''}`}
             onClick={() => setTab('audit')}
           >
             Audit &amp; Analytics
           </button>
         </div>
+
+        {tab === 'registrations' ? (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {pendingRegistrations.length === 0 ? (
+              <div className="card" style={{ textAlign: 'center', padding: '28px 20px' }}>
+                <span className="material-symbols-outlined primary-text" style={{ fontSize: 32, margin: '0 auto' }} aria-hidden="true">
+                  how_to_reg
+                </span>
+                <h2 className="t-title-lg">All sign-up requests reviewed</h2>
+                <p className="t-body-md muted">No pending membership requests right now.</p>
+              </div>
+            ) : (
+              pendingRegistrations.map((reg) => (
+                <article key={reg.id} className="card">
+                  <span className="badge badge-warning">
+                    <span className="material-symbols-outlined" style={{ fontSize: 14 }} aria-hidden="true">
+                      person_add
+                    </span>
+                    <span>New Membership Verification</span>
+                  </span>
+                  <h2 className="t-title-lg">{reg.name}</h2>
+                  <div className="sub-box">
+                    <span className="t-label-sm muted">Mobile Number (tap to call &amp; verify)</span>
+                    <a
+                      href={`tel:${reg.phone}`}
+                      className="t-mono primary-text tabular-nums"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      {reg.phone}
+                    </a>
+                    <span className="t-body-md muted">
+                      Referred by: <strong>{reg.referredBy || 'Not provided'}</strong>
+                    </span>
+                    <span className="t-label-sm muted tabular-nums">
+                      Requested: {formatTs(reg.createdAt)}
+                    </span>
+                  </div>
+                  <div className="grid-2">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => handleRegistrationDecision(reg.id, 'APPROVE')}
+                    >
+                      Approve Member
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => handleRegistrationDecision(reg.id, 'DECLINE')}
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
+          </section>
+        ) : null}
 
         {tab === 'profiles' ? (
           <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -528,16 +629,6 @@ export default function AdminPage() {
           </section>
         ) : null}
 
-        <button
-          type="button"
-          className="btn btn-subtle btn-lg"
-          onClick={async () => {
-            await logout();
-            router.push('/login');
-          }}
-        >
-          Sign Out (Switch User)
-        </button>
       </main>
 
       <BottomNav />

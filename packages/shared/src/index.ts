@@ -69,6 +69,16 @@ export const verifyOtpSchema = z.object({
   name: z.string().trim().max(120).optional()
 });
 
+export const signupRequestSchema = z.object({
+  phone: indianPhoneSchema,
+  name: z.string().trim().min(2, 'Please enter your full name (at least 2 characters).').max(120),
+  referredBy: z.string().trim().max(120).optional().default('')
+});
+
+export const registrationDecisionSchema = z.object({
+  decision: z.enum(['APPROVE', 'DECLINE'])
+});
+
 export const createProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name is required').max(120),
   gender: z.enum(['BRIDE', 'GROOM']),
@@ -127,3 +137,4 @@ export type Role = 'MEMBER' | 'ADMIN';
 export type Gender = 'BRIDE' | 'GROOM';
 export type ProfileStatus = 'PENDING_ADMIN' | 'APPROVED' | 'DECLINED' | 'SUSPENDED';
 export type ContactRequestStatus = 'PENDING_ADMIN' | 'APPROVED' | 'HELD';
+export type RegistrationStatus = 'PENDING_ADMIN' | 'APPROVED' | 'DECLINED';

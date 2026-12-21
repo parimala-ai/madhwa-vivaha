@@ -8,6 +8,7 @@ export interface UserProfile {
 }
 
 export interface AdminCounts {
+  pendingRegistrations: number;
   pendingProfiles: number;
   pendingContacts: number;
   openReports: number;

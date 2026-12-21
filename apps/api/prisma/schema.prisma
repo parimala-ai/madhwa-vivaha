@@ -35,6 +35,12 @@ enum ReportStatus {
   RESOLVED
 }
 
+enum RegistrationStatus {
+  PENDING_ADMIN
+  APPROVED
+  DECLINED
+}
+
 model User {
   id                String           @id @default(cuid())
   phone             String           @unique
@@ -52,8 +58,26 @@ model User {
   reviewedProfiles Profile[]       @relation("ProfileReviewer")
   contactRequests ContactRequest[] @relation("ContactRequester")
   reviewedRequests ContactRequest[] @relation("ContactReviewer")
-  reports         Report[]         @relation("ReportAuthor")
-  auditLogs       AuditLog[]
+  reports               Report[]              @relation("ReportAuthor")
+  reviewedRegistrations RegistrationRequest[] @relation("RegistrationReviewer")
+  auditLogs             AuditLog[]
+}
+
+model RegistrationRequest {
+  id               String             @id @default(cuid())
+  phone            String             @unique
+  phoneDisplay     String
+  name             String
+  referredBy       String             @default("")
+  status           RegistrationStatus @default(PENDING_ADMIN)
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  reviewedBy User? @relation("RegistrationReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)])
 }
 
 model OtpChallenge {

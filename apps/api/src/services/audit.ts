@@ -27,25 +27,41 @@ export async function writeAuditLog(prisma: PrismaClient, input: AuditInput): Pr
 }
 
 export async function getAdminCounts(prisma: PrismaClient) {
-  const [pendingProfiles, pendingContacts, openReports] = await Promise.all([
+  const [pendingRegistrations, pendingProfiles, pendingContacts, openReports] = await Promise.all([
+    prisma.registrationRequest.count({ where: { status: 'PENDING_ADMIN' } }),
     prisma.profile.count({ where: { status: 'PENDING_ADMIN' } }),
     prisma.contactRequest.count({ where: { status: 'PENDING_ADMIN' } }),
     prisma.report.count({ where: { status: 'OPEN' } })
   ]);
   return {
+    pendingRegistrations,
     pendingProfiles,
     pendingContacts,
     openReports,
-    totalPending: pendingProfiles + pendingContacts + openReports
+    totalPending: pendingRegistrations + pendingProfiles + pendingContacts + openReports
   };
 }
 
 const CATEGORY_ACTIONS: Record<string, string[]> = {
-  AUTH: ['OTP_REQUESTED', 'USER_REGISTERED', 'LOGIN_SUCCESS', 'LOGIN_FAILED', 'LOGOUT'],
+  AUTH: [
+    'SIGNUP_REQUESTED',
+    'OTP_REQUESTED',
+    'LOGIN_BLOCKED_UNAPPROVED',
+    'USER_REGISTERED',
+    'LOGIN_SUCCESS',
+    'LOGIN_FAILED',
+    'LOGOUT'
+  ],
   VIEWS: ['PROFILE_VIEWED', 'SEARCH_FILTERED'],
   CONTACTS: ['CONTACT_REQUESTED', 'ADMIN_CONTACT_DECISION'],
   PROFILES: ['PROFILE_CREATED', 'PROFILE_UPDATED', 'PHOTO_UPLOADED', 'ADMIN_PROFILE_DECISION'],
-  ADMIN: ['ADMIN_PROFILE_DECISION', 'ADMIN_CONTACT_DECISION', 'ADMIN_REPORT_RESOLVED', 'PROFILE_REPORTED']
+  ADMIN: [
+    'ADMIN_REGISTRATION_DECISION',
+    'ADMIN_PROFILE_DECISION',
+    'ADMIN_CONTACT_DECISION',
+    'ADMIN_REPORT_RESOLVED',
+    'PROFILE_REPORTED'
+  ]
 };
 
 export async function getAdminAuditAndAnalytics(

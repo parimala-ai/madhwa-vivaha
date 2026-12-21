@@ -6,7 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { REPORT_REASONS } from '@madhwa/shared';
 import { apiFetch, type AdminCounts, type ProfileDetail } from '@/lib/api';
 import { useApp } from '@/lib/context';
-import { BottomNav, ThemeToggleButton } from '@/components/Shell';
+import { BottomNav, SignOutButton, ThemeToggleButton } from '@/components/Shell';
 
 export default function ProfileDetailPage() {
   const params = useParams<{ id: string }>();
@@ -113,6 +113,7 @@ export default function ProfileDetailPage() {
             </Link>
           ) : null}
           <ThemeToggleButton />
+          <SignOutButton />
         </div>
       </header>
 
