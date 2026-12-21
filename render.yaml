@@ -5,7 +5,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm ci && npm --workspace=@madhwa/shared run build && npm --workspace=@madhwa/api run prisma:generate && npm --workspace=@madhwa/api run build
+    buildCommand: npm ci --include=dev && npm --workspace=@madhwa/shared run build && npm --workspace=@madhwa/api run prisma:generate && npm --workspace=@madhwa/api run build
     startCommand: npm --workspace=@madhwa/api run prisma:deploy && npm --workspace=@madhwa/api run start
     healthCheckPath: /api/health
     envVars:
