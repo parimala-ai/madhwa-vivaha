@@ -23,7 +23,7 @@ flowchart LR
 | Workspace | Package | Responsibility |
 | :--- | :--- | :--- |
 | `packages/shared` | `@madhwa/shared` | Zod request schemas, Indian mobile normalization/formatting, sorted domain constants (`GOTRAS`, `MATHAS`, `MOTHER_TONGUES`, `REPORT_REASONS`), shared TypeScript enums/types. |
-| `apps/api` | `@madhwa/api` | Fastify HTTP server, HMAC session & OTP auth, `sharp` image sanitization, RBAC guards, PII presenter redaction, Prisma database layer, S3/local storage adapters, Vitest integration tests. |
+| `apps/api` | `@madhwa/api` | Fastify HTTP server, HMAC session & OTP auth, `sharp` image sanitization, RBAC guards, PII presenter redaction, Prisma schema/migrations + `prisma/seed-data/`, S3/local storage adapters, Vitest integration tests. |
 | `apps/web` | `@madhwa/web` | Next.js 15 mobile-first App Router UI, Stitch design system tokens (`Dark Slate` / `Light Ivory`), same-origin `/api/*` rewrite proxy, PWA manifest & service worker. |
 
 ---
@@ -109,7 +109,7 @@ sequenceDiagram
 ### 4.2 Photo Upload, Sanitization & Private Serving
 1. Authenticated user uploads via `POST /api/uploads` (multipart form file or base64 JSON `dataUrl`).
 2. `storage.putPhoto(rawBuffer, "uploads/<userId>")` verifies size (`1B..5MB`), parses header with `sharp`, rejects anything outside `jpeg`/`png`/`webp`, calls `.rotate()` (applies orientation and removes EXIF/GPS), resizes `<=1200px` without upscaling, and writes `.webp` to `LocalStorageService` or Cloudflare `R2StorageService`.
-3. Profile creation (`POST /api/profiles`) validates `2 <= photoKeys.length <= 4` and verifies each key starts with `uploads/<userId>/` (or `seed/` / `ADMIN`).
+3. Profile creation (`POST /api/profiles`) and editing (`PUT /api/profiles/:code`) validate `2 <= photoKeys.length <= 4` unique keys and verify ownership (`uploads/<userId>/`, `seed/`, `ADMIN`, or existing keys already attached to the edited profile). When photos are removed during an edit, unreferenced non-seed blobs are deleted via `storage.deletePhoto()`.
 4. Subsequent `GET /api/photos/*` looks up `ProfilePhoto` (or draft key ownership). Unapproved profiles return `403` to non-owners/non-admins. Approved or authorized requests return WebP bytes with `Cache-Control: private, max-age=300` (local) or redirect `302` to a 15-minute signed R2 URL (`r2` mode).
 
 ### 4.3 Contact Request & Moderation Lifecycle
@@ -135,7 +135,8 @@ stateDiagram-v2
 | **Media** | `GET /api/photos/*` | Conditional | Gates unapproved/draft photos (`403`), serves local stream or 15m signed R2 redirect. |
 | **Profiles** | `GET /api/profiles` | Optional | Queries `APPROVED` profiles with filters; redacts PII unless authorized; logs `SEARCH_FILTERED` for signed-in users. |
 | **Profiles** | `GET /api/profiles/:code` | Conditional | Returns profile details (`403` if unapproved and viewer is not owner/admin); logs `PROFILE_VIEWED`. |
-| **Profiles** | `POST /api/profiles` | `requireAuth` | Validates payload & photo ownership (`2–4` photos), assigns `MV-xxxx`, inserts as `PENDING_ADMIN`. |
+| **Profiles** | `POST /api/profiles` | `requireAuth` | Validates payload & photo ownership (`2–4` unique photos), assigns `MV-xxxx`, inserts as `PENDING_ADMIN`. |
+| **Profiles** | `PUT /api/profiles/:code` | `requireAuth` | Allows profile owner (non-`SUSPENDED`) or `ADMIN` to edit fields and replace/reorder `2–4` unique photos; resets non-admin edits to `PENDING_ADMIN`, deletes unreferenced removed photos, and logs `PROFILE_UPDATED`. |
 | **Requests** | `POST /api/contact-requests` | `requireAuth` | Creates (or returns active duplicate) `PENDING_ADMIN` request against an `APPROVED` profile. |
 | **Requests** | `GET /api/my-requests` | `requireAuth` | Returns requester's contact requests (with PII unlocked only when `APPROVED`) and user's submitted profiles. |
 | **Reports** | `POST /api/reports` | `requireAuth` | Creates an `OPEN` report on any profile and logs `PROFILE_REPORTED`. |
@@ -165,6 +166,9 @@ Recommended cloud deployment (Option 1, documented in [DEPLOYMENT.md](../DEPLOYM
 - **Database on Neon PostgreSQL:** Managed Postgres 17 via TLS `DATABASE_URL` targeting the `vivaha.prod` schema (`&schema=vivaha.prod`).
 - **Environment Schema Isolation:** Avoids `public` across all environments (`vivaha.dev` for local development, `vivaha.test` for Vitest integration tests, and `vivaha.prod` for production).
 - **Object Storage on Cloudflare R2:** Private S3-compatible bucket (`STORAGE_MODE=r2`).
+
+### Local Mobile Quick-Tunnel Option (Option 4)
+For rapid device testing before cloud provisioning, [scripts/mobile-tunnel.ps1](../scripts/mobile-tunnel.ps1) opens a Cloudflare Quick Tunnel (`https://*.trycloudflare.com` → `http://127.0.0.1:3000`). Because Next.js handles `/api/*` rewrites internally to `http://127.0.0.1:4000`, mobile clients talk to a single HTTPS origin with no cross-origin cookie failures, while `apps/api` stays connected to the local `vivaha.dev` schema.
 
 ### Environment Reference (`apps/api/src/config/env.ts`)
 | Variable | Default / Required | Purpose |

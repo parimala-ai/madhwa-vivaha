@@ -1,6 +1,9 @@
-# Madhwa Vivaha — Cloud Deployment Guide (Option 1)
+# Madhwa Vivaha — Deployment Guide
 
-This guide deploys **Madhwa Vivaha** for 24/7 public/tester access on **Vercel + Render + Neon PostgreSQL + Cloudflare R2** using the repo's pre-configured [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).
+This guide covers:
+- **Option 1 (24/7 Cloud Beta):** **Vercel + Render + Neon PostgreSQL (`vivaha.prod`) + Cloudflare R2** using [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).
+- **Option 4 (Instant Mobile Testing from Your PC):** Temporary HTTPS URL via Cloudflare Quick Tunnel ([scripts/mobile-tunnel.ps1](scripts/mobile-tunnel.ps1)) — jump to [Option 4](#option-4-instant-mobile-quick-tunnel-local-pc).
+- **New to deployments?** See the step-by-step trainee handbook at [docs/deployment_training.md](docs/deployment_training.md) (no prior experience required).
 
 ---
 
@@ -42,7 +45,7 @@ This guide deploys **Madhwa Vivaha** for 24/7 public/tester access on **Vercel +
 
 ## Step 4: Run One-Time Production Seed (Sample Profiles & R2 Photos)
 
-From your local terminal (pointing at the Neon DB and Cloudflare R2 bucket), run the seed script once so testers immediately see the 4 verified profiles + 2 pending admin queue profiles + demo accounts:
+From your local terminal (pointing at the Neon DB and Cloudflare R2 bucket), run the seed script once (reads `apps/api/prisma/seed-data/`) so testers immediately see the 4 verified profiles + 2 pending admin queue profiles + demo accounts:
 
 ```powershell
 # Windows PowerShell
@@ -93,3 +96,21 @@ npm.cmd --workspace=@madhwa/api run prisma:seed
    - `MSG91_AUTH_KEY` = `<your-key>`
    - `MSG91_TEMPLATE_ID` = `<your-template-id>`
 3. Update the demo Admin phone (`+91 98450 00001`) in PostgreSQL `User` table to your real community admin's mobile number before inviting the wider community.
+
+---
+
+## Option 4: Instant Mobile Quick Tunnel (Local PC)
+
+For immediate mobile testing without setting up Neon, R2, Render, or Vercel:
+
+1. Ensure your local dev stack is running against PostgreSQL (`vivaha.dev` schema):
+   - PostgreSQL 17 on `127.0.0.1:5432`
+   - Fastify API on port `4000` (`npm run dev:api` or `node dist/server.js`)
+   - Next.js Web on port `3000` (`npm run dev:web` or `next start -H 0.0.0.0 -p 3000`)
+2. Run the helper script from the repository root:
+   ```powershell
+   .\scripts\mobile-tunnel.ps1
+   ```
+   The script uses `cloudflared` (installing it to `%LOCALAPPDATA%\Programs\cloudflared\cloudflared.exe` if absent) and prints a temporary `https://<random>.trycloudflare.com` URL forwarding to `http://127.0.0.1:3000`.
+3. Open that `https://` URL on any phone (mobile data or Wi-Fi). All `/api/*` requests stay same-origin via Next.js rewrites, and `OTP_MODE="demo"` lets testers log in immediately.
+   > **Note:** The tunnel URL stops working as soon as you close the script or put your PC to sleep.

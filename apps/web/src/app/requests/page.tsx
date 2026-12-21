@@ -170,15 +170,31 @@ export default function RequestsPage() {
                     <span>
                       {mp.status === 'APPROVED'
                         ? 'Verified'
-                        : mp.status === 'DECLINED' || mp.status === 'SUSPENDED'
-                          ? 'Declined'
-                          : 'Pending Approval'}
+                        : mp.status === 'SUSPENDED'
+                          ? 'Suspended'
+                          : mp.status === 'DECLINED'
+                            ? 'Declined'
+                            : 'Pending Approval'}
                     </span>
                   </span>
                 </div>
-                <Link href={`/profile/${encodeURIComponent(mp.id)}`} className="btn btn-subtle">
-                  View Submission
-                </Link>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Link href={`/profile/${encodeURIComponent(mp.id)}`} className="btn btn-subtle" style={{ flex: 1 }}>
+                    View Submission
+                  </Link>
+                  {mp.status !== 'SUSPENDED' || user?.role === 'ADMIN' ? (
+                    <Link
+                      href={`/profile/${encodeURIComponent(mp.id)}/edit`}
+                      className="btn btn-secondary"
+                      style={{ flex: 1 }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 18 }} aria-hidden="true">
+                        edit
+                      </span>
+                      <span>Edit &amp; Photos</span>
+                    </Link>
+                  ) : null}
+                </div>
               </article>
             ))
           )}

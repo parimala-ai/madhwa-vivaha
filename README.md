@@ -10,8 +10,9 @@ A minimalist, senior-citizen-friendly, admin-moderated matrimony Progressive Web
 | :--- | :--- | :--- | :--- |
 | `apps/web` | `@madhwa/web` | **Frontend Team** | Next.js 15 (App Router, React 19, TypeScript) mobile-first PWA |
 | `apps/api` | `@madhwa/api` | **Backend Team** | Fastify + TypeScript REST API, `sharp` photo sanitization, auth, RBAC, audit |
-| `apps/api/prisma` | `@madhwa/api` | **Database Team** | PostgreSQL schema, SQL migrations, and seed scripts |
+| `apps/api/prisma` | `@madhwa/api` | **Database Team** | PostgreSQL schema, SQL migrations, seed script, and `seed-data/` assets |
 | `packages/shared` | `@madhwa/shared` | **Shared (All)** | Zod validation schemas, Indian phone helpers, sorted `GOTRAS`, `MATHAS`, `MOTHER_TONGUES` |
+| `scripts` | — | **Dev / QA** | Local mobile HTTPS quick-tunnel helper (`mobile-tunnel.ps1`) |
 
 ---
 
@@ -67,7 +68,7 @@ Database developers manage the PostgreSQL schema (`apps/api/prisma/schema.prisma
    $env:DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/madhwa_vivaha_test?schema=vivaha.test"
    npx.cmd --workspace=@madhwa/api prisma migrate deploy
    ```
-4. **Seed initial Madhwa community profiles, users, and audit logs:**
+4. **Seed initial Madhwa community profiles, users, and audit logs** (reads `apps/api/prisma/seed-data/seed.json` and sanitizes sample portraits in `apps/api/prisma/seed-data/profiles/`):
    ```bash
    npm run prisma:seed
    ```
@@ -109,7 +110,7 @@ Backend developers own the Fastify server, authentication/OTP providers, `sharp`
 - All login numbers must pass `normalizeIndianPhone()` (`+91[6-9]\d{9}`).
 - First-time users must provide `name` (`>= 2` chars) before account creation.
 - `contactPhone` and `residentialAddress` must remain `null` in all profile APIs unless the requester is `ADMIN`, the profile owner, or has an `APPROVED` `ContactRequest`.
-- Unapproved profile photos (`status !== 'APPROVED'`) must return `403` from `/api/photos/:storageKey` to other members.
+- Unapproved profile photos (`status !== 'APPROVED'`) must return `403` from `/api/photos/*` to other members.
 - All uploads must go through `sanitizeAndProcessImage()` (`sharp`) to strip EXIF/GPS metadata.
 
 ---
@@ -143,8 +144,9 @@ Next.js proxies all `/api/*` requests via `apps/web/next.config.ts` to `API_INTE
    npm run dev:web
    ```
 
-### Mobile Testing on Same Wi-Fi
-`dev:web` binds to `0.0.0.0:3000`. Find your computer's Wi-Fi IPv4 address (`ipconfig` on Windows, `ifconfig`/`ip addr` on macOS/Linux) and open `http://<YOUR_PC_IP>:3000/` on your phone.
+### Mobile Testing on Same Wi-Fi or Option 4 Quick Tunnel
+- **Same Wi-Fi:** `dev:web` binds to `0.0.0.0:3000`. Find your computer's Wi-Fi IPv4 address (`ipconfig` on Windows, `ifconfig`/`ip addr` on macOS/Linux) and open `http://<YOUR_PC_IP>:3000/` on your phone.
+- **Public HTTPS Quick Tunnel (Option 4):** With local Postgres (`vivaha.dev`), API (`4000`), and Web (`3000`) running, run `.\scripts\mobile-tunnel.ps1` (Windows) — it auto-installs `cloudflared` if missing and generates a temporary `https://*.trycloudflare.com` URL for mobile testers anywhere. See [DEPLOYMENT.md](DEPLOYMENT.md#option-4-instant-mobile-quick-tunnel-local-pc) for details.
 
 ### Frontend Checks Before PR
 ```bash
@@ -185,7 +187,7 @@ Ensure `.env` and `.env.local` files are never committed (`git status` should ne
 
 ## 9. Cloud Deployment
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step guide using **Vercel (Web) + Render (API) + Neon (PostgreSQL) + Cloudflare R2 (Photos)** with [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the concise deployment guide (**Vercel + Render + Neon + Cloudflare R2** with [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json)), or hand over [docs/deployment_training.md](docs/deployment_training.md) to new trainees (zero prior deployment experience assumed).
 
 ---
 
@@ -193,3 +195,4 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step guide using **Vercel (We
 
 - [docs/requirements.md](docs/requirements.md) — Functional/non-functional requirements, RBAC, privacy rules, and product decisions with rationale.
 - [docs/system_design.md](docs/system_design.md) — Monorepo architecture, engineering trade-offs, Prisma schema/indexes, core sequence flows, REST API table, and security controls.
+- [docs/deployment_training.md](docs/deployment_training.md) — Beginner-friendly trainee deployment handbook (initial setup, day-to-day updates, verification script, and troubleshooting).

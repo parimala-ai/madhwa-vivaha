@@ -17,6 +17,7 @@ import {
   profileDecisionSchema,
   reportResolveSchema,
   sendOtpSchema,
+  updateProfileSchema,
   verifyOtpSchema
 } from '@madhwa/shared';
 import type { AppEnv } from './config/env.js';
@@ -555,26 +556,32 @@ export async function buildApp(opts: BuildAppOptions) {
     };
   });
 
-  app.post('/api/profiles', { preHandler: requireAuth }, async (req, reply) => {
-    const user = req.currentUser!;
-    const parsed = createProfileSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
+  async function verifyAndResolvePhotos(
+    photoKeys: string[],
+    userRole: string,
+    userId: string,
+    allowedExistingKeys?: Set<string>
+  ): Promise<
+    | { ok: true; photos: { storageKey: string; mimeType: string; sizeBytes: number }[] }
+    | { ok: false; status: number; error: string }
+  > {
+    if (new Set(photoKeys).size !== photoKeys.length) {
+      return { ok: false, status: 400, error: 'Duplicate photos are not allowed.' };
     }
-
-    const data = parsed.data;
-    // Validate each referenced photo key exists and belongs to the uploader (or seed)
     const verifiedPhotos: { storageKey: string; mimeType: string; sizeBytes: number }[] = [];
-    for (const key of data.photoKeys) {
+    for (const key of photoKeys) {
       const allowedOwner =
-        user.role === 'ADMIN' || key.startsWith(`uploads/${user.id}/`) || key.startsWith('seed/');
+        userRole === 'ADMIN' ||
+        Boolean(allowedExistingKeys?.has(key)) ||
+        key.startsWith(`uploads/${userId}/`) ||
+        key.startsWith('seed/');
       if (!allowedOwner) {
-        return reply.code(403).send({ error: 'Invalid photo ownership.' });
+        return { ok: false, status: 403, error: 'Invalid photo ownership.' };
       }
       if (env.STORAGE_MODE === 'local') {
         const stream = await storage.getPhotoStream(key);
         if (!stream) {
-          return reply.code(400).send({ error: `Photo not found: ${key}` });
+          return { ok: false, status: 400, error: `Photo not found: ${key}` };
         }
         verifiedPhotos.push({
           storageKey: key,
@@ -585,6 +592,49 @@ export async function buildApp(opts: BuildAppOptions) {
         verifiedPhotos.push({ storageKey: key, mimeType: 'image/webp', sizeBytes: 0 });
       }
     }
+    return { ok: true, photos: verifiedPhotos };
+  }
+
+  function mapProfileFields(data: ReturnType<typeof createProfileSchema.parse>) {
+    return {
+      fullName: data.fullName,
+      gender: data.gender,
+      age: data.age,
+      height: data.height,
+      gotra: data.gotra,
+      matha: data.matha,
+      nakshatraRashi: data.nakshatraRashi,
+      motherTongue: data.motherTongue,
+      languagesSpoken: data.languagesSpoken,
+      education: data.education,
+      profession: data.profession,
+      city: data.city,
+      familyOrigin: data.familyOrigin,
+      bio: data.bio,
+      fatherName: data.fatherName,
+      fatherOccupation: data.fatherOccupation,
+      fatherCity: data.fatherCity,
+      motherName: data.motherName,
+      motherOccupation: data.motherOccupation,
+      motherCity: data.motherCity,
+      contactPhone: formatIndianPhoneDisplay(data.contactPhone),
+      residentialAddress: data.residentialAddress
+    };
+  }
+
+  app.post('/api/profiles', { preHandler: requireAuth }, async (req, reply) => {
+    const user = req.currentUser!;
+    const parsed = createProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
+    }
+
+    const data = parsed.data;
+    const photoCheck = await verifyAndResolvePhotos(data.photoKeys, user.role, user.id);
+    if (!photoCheck.ok) {
+      return reply.code(photoCheck.status).send({ error: photoCheck.error });
+    }
+    const verifiedPhotos = photoCheck.photos;
 
     const existingCodes = await prisma.profile.findMany({ select: { displayCode: true } });
     let maxNum = 1047;
@@ -601,28 +651,7 @@ export async function buildApp(opts: BuildAppOptions) {
       data: {
         displayCode,
         ownerUserId: user.id,
-        fullName: data.fullName,
-        gender: data.gender,
-        age: data.age,
-        height: data.height,
-        gotra: data.gotra,
-        matha: data.matha,
-        nakshatraRashi: data.nakshatraRashi,
-        motherTongue: data.motherTongue,
-        languagesSpoken: data.languagesSpoken,
-        education: data.education,
-        profession: data.profession,
-        city: data.city,
-        familyOrigin: data.familyOrigin,
-        bio: data.bio,
-        fatherName: data.fatherName,
-        fatherOccupation: data.fatherOccupation,
-        fatherCity: data.fatherCity,
-        motherName: data.motherName,
-        motherOccupation: data.motherOccupation,
-        motherCity: data.motherCity,
-        contactPhone: formatIndianPhoneDisplay(data.contactPhone),
-        residentialAddress: data.residentialAddress,
+        ...mapProfileFields(data),
         status: 'PENDING_ADMIN',
         addressVerified: false,
         phoneVerified: false,
@@ -650,6 +679,94 @@ export async function buildApp(opts: BuildAppOptions) {
       profile: await presentProfileDetail(created, user, null, storage),
       adminCounts: await getAdminCounts(prisma)
     });
+  });
+
+  app.put('/api/profiles/:code', { preHandler: requireAuth }, async (req, reply) => {
+    const user = req.currentUser!;
+    const { code } = req.params as { code: string };
+
+    const existing = await prisma.profile.findFirst({
+      where: { OR: [{ displayCode: code }, { id: code }] },
+      include: { photos: { orderBy: { sortOrder: 'asc' } } }
+    });
+    if (!existing) {
+      return reply.code(404).send({ error: 'Profile not found.' });
+    }
+
+    const isAdmin = user.role === 'ADMIN';
+    if (!isAdmin && existing.ownerUserId !== user.id) {
+      return reply.code(403).send({ error: 'Only the profile owner or an admin can edit this profile.' });
+    }
+    if (existing.status === 'SUSPENDED' && !isAdmin) {
+      return reply.code(403).send({ error: 'Suspended profiles can only be modified by an administrator.' });
+    }
+
+    const parsed = updateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
+    }
+
+    const data = parsed.data;
+    const oldKeys = new Set(existing.photos.map((p) => p.storageKey));
+    const photoCheck = await verifyAndResolvePhotos(data.photoKeys, user.role, user.id, oldKeys);
+    if (!photoCheck.ok) {
+      return reply.code(photoCheck.status).send({ error: photoCheck.error });
+    }
+    const verifiedPhotos = photoCheck.photos;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.profilePhoto.deleteMany({ where: { profileId: existing.id } });
+      return tx.profile.update({
+        where: { id: existing.id },
+        data: {
+          ...mapProfileFields(data),
+          ...(isAdmin
+            ? {
+                reviewedByUserId: user.id,
+                reviewedAt: new Date()
+              }
+            : {
+                status: 'PENDING_ADMIN',
+                addressVerified: false,
+                phoneVerified: false,
+                reviewedByUserId: null,
+                reviewedAt: null
+              }),
+          photos: {
+            create: verifiedPhotos.map((ph, idx) => ({
+              storageKey: ph.storageKey,
+              sortOrder: idx,
+              mimeType: ph.mimeType,
+              sizeBytes: ph.sizeBytes
+            }))
+          }
+        },
+        include: { photos: { orderBy: { sortOrder: 'asc' } } }
+      });
+    });
+
+    const keptKeys = new Set(data.photoKeys);
+    const removedKeys = [...oldKeys].filter((k) => !keptKeys.has(k));
+    for (const removedKey of removedKeys) {
+      if (removedKey.startsWith('seed/')) continue;
+      const refs = await prisma.profilePhoto.count({ where: { storageKey: removedKey } });
+      if (refs === 0) {
+        await storage.deletePhoto?.(removedKey);
+      }
+    }
+
+    await writeAuditLog(prisma, {
+      user,
+      action: 'PROFILE_UPDATED',
+      targetId: updated.displayCode,
+      details: `${isAdmin ? 'Admin' : 'Owner'} updated profile ${updated.fullName} (${updated.displayCode}; ${verifiedPhotos.length} photos${isAdmin ? '' : ', queued for re-approval'})`,
+      ipAddress: req.ip
+    });
+
+    return {
+      profile: await presentProfileDetail(updated, user, null, storage),
+      adminCounts: await getAdminCounts(prisma)
+    };
   });
 
   // --- CONTACT REQUESTS ---

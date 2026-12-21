@@ -666,6 +666,19 @@ button:disabled {
   justify-content: center;
 }
 
+.photo-slot-primary-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--overlay-bg);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
 .photo-add-btn {
   height: 132px;
   border-radius: var(--radius-md);

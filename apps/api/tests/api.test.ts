@@ -335,5 +335,148 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     expect(auditRes.events.some((e: { action: string }) => e.action === 'USER_REGISTERED')).toBe(
       true
     );
+
+    // Non-owner cannot edit someone else's profile
+    const nonOwnerEdit = await app.inject({
+      method: 'PUT',
+      url: `/api/profiles/${displayCode}`,
+      headers: { 'x-session-token': rameshToken },
+      payload: {
+        fullName: 'Ananya Kulkarni',
+        gender: 'BRIDE',
+        age: 26,
+        gotra: 'Kashyapa',
+        matha: 'Uttaradi Matha',
+        education: 'M.Tech',
+        city: 'Mysuru',
+        bio: 'Updated bio attempt by another user.',
+        contactPhone: '+91 98450 41289',
+        residentialAddress: '#42 Basavanagudi Bengaluru 560004',
+        photoKeys: [key1, key2]
+      }
+    });
+    expect(nonOwnerEdit.statusCode).toBe(403);
+
+    // Owner uploads a 3rd photo, removes key1, and enforces 2-4 photo bounds on edit
+    const up3 = await app.inject({
+      method: 'POST',
+      url: '/api/uploads',
+      headers: { 'x-session-token': memberToken },
+      payload: { dataUrl }
+    });
+    expect(up3.statusCode).toBe(201);
+    const key3 = up3.json().storageKey as string;
+
+    const editTooFewPhotos = await app.inject({
+      method: 'PUT',
+      url: `/api/profiles/${displayCode}`,
+      headers: { 'x-session-token': memberToken },
+      payload: {
+        fullName: 'Ananya Kulkarni',
+        gender: 'BRIDE',
+        age: 27,
+        gotra: 'Kashyapa',
+        matha: 'Uttaradi Matha',
+        education: 'M.Tech',
+        city: 'Mysuru',
+        bio: 'Updated family bio and city after relocation.',
+        contactPhone: '+91 98450 41289',
+        residentialAddress: '#42 Basavanagudi Bengaluru 560004',
+        photoKeys: [key2]
+      }
+    });
+    expect(editTooFewPhotos.statusCode).toBe(400);
+
+    // Valid owner edit updates details, replaces photos [key2, key3], deletes key1, and resets to PENDING_ADMIN
+    const ownerEditRes = await app.inject({
+      method: 'PUT',
+      url: `/api/profiles/${displayCode}`,
+      headers: { 'x-session-token': memberToken },
+      payload: {
+        fullName: 'Ananya Kulkarni',
+        gender: 'BRIDE',
+        age: 27,
+        gotra: 'Kashyapa',
+        matha: 'Uttaradi Matha',
+        education: 'M.Tech',
+        city: 'Mysuru',
+        bio: 'Updated family bio and city after relocation.',
+        contactPhone: '+91 98450 41289',
+        residentialAddress: '#42 Basavanagudi Bengaluru 560004',
+        photoKeys: [key2, key3]
+      }
+    });
+    expect(ownerEditRes.statusCode).toBe(200);
+    const editedBody = ownerEditRes.json();
+    expect(editedBody.profile.city).toBe('Mysuru');
+    expect(editedBody.profile.age).toBe(27);
+    expect(editedBody.profile.status).toBe('PENDING_ADMIN');
+    expect(editedBody.profile.photoItems.map((p: { storageKey: string }) => p.storageKey)).toEqual([
+      key2,
+      key3
+    ]);
+
+    // Removed key1 was deleted from storage
+    const deletedKeyCheck = await app.inject({
+      method: 'GET',
+      url: `/api/photos/${encodeURIComponent(key1)}`,
+      headers: { 'x-session-token': memberToken }
+    });
+    expect(deletedKeyCheck.statusCode).toBe(404);
+
+    // New key3 streams cleanly for owner
+    const newPhotoCheck = await app.inject({
+      method: 'GET',
+      url: `/api/photos/${encodeURIComponent(key3)}`,
+      headers: { 'x-session-token': memberToken }
+    });
+    expect(newPhotoCheck.statusCode).toBe(200);
+    expect(newPhotoCheck.headers['content-type']).toBe('image/webp');
+
+    // Admin re-approves and edits directly while keeping APPROVED status
+    const reapprove = await app.inject({
+      method: 'POST',
+      url: `/api/admin/profiles/${displayCode}/decision`,
+      headers: { 'x-session-token': adminToken },
+      payload: { decision: 'APPROVE' }
+    });
+    expect(reapprove.statusCode).toBe(200);
+
+    const adminEdit = await app.inject({
+      method: 'PUT',
+      url: `/api/profiles/${displayCode}`,
+      headers: { 'x-session-token': adminToken },
+      payload: {
+        fullName: 'Ananya Kulkarni',
+        gender: 'BRIDE',
+        age: 27,
+        gotra: 'Kashyapa',
+        matha: 'Uttaradi Matha',
+        education: 'M.Tech (CSE)',
+        city: 'Mysuru',
+        bio: 'Updated family bio and city after relocation.',
+        contactPhone: '+91 98450 41289',
+        residentialAddress: '#42 Basavanagudi Bengaluru 560004',
+        photoKeys: [key3, key2]
+      }
+    });
+    expect(adminEdit.statusCode).toBe(200);
+    expect(adminEdit.json().profile.status).toBe('APPROVED');
+    expect(adminEdit.json().profile.education).toBe('M.Tech (CSE)');
+    expect(adminEdit.json().profile.photoItems.map((p: { storageKey: string }) => p.storageKey)).toEqual([
+      key3,
+      key2
+    ]);
+
+    const auditAfterEdit = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/admin/audit?category=PROFILES',
+        headers: { 'x-session-token': adminToken }
+      })
+    ).json();
+    expect(
+      auditAfterEdit.events.some((e: { action: string }) => e.action === 'PROFILE_UPDATED')
+    ).toBe(true);
   });
 });

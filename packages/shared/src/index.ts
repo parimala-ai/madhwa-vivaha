@@ -98,6 +98,8 @@ export const createProfileSchema = z.object({
     .max(4, 'You can include at most 4 photos.')
 });
 
+export const updateProfileSchema = createProfileSchema;
+
 export const createContactRequestSchema = z.object({
   targetProfileId: z.string().trim().min(1),
   relationshipNote: z.string().trim().max(160).optional(),

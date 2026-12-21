@@ -43,6 +43,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 - **FR-3.2 Image Validation & Sanitization:** Each uploaded photo MUST be `1 byte` to `5 MB` in JPEG, PNG, or WebP format. The backend MUST strip EXIF/GPS metadata, auto-orient, bound dimensions within `1200x1200`, and re-encode as WebP.
 - **FR-3.3 Domain Fields & Defaults:** Profiles capture personal details (`fullName`, `gender`, `age`, `height`), community details (`gotra`, `matha`, `nakshatraRashi`, sorted `motherTongue` including `Hindi`, `Kannada`, `Marathi`, `Tamil`, `Telugu`, `Tulu`, `languagesSpoken`), education/profession, `city`, `familyOrigin`, `bio` (`10–1500` chars), parent details (`father*`, `mother*`), verified `contactPhone` (valid Indian mobile), and `residentialAddress` (`8–500` chars).
 - **FR-3.4 Mandatory Moderation:** Newly created profiles receive sequential `MV-xxxx` codes, start in `PENDING_ADMIN` status with `addressVerified = false` and `phoneVerified = false`, and do not appear in `/browse` until approved by an admin.
+- **FR-3.5 Profile Editing & Photo Management (`/profile/[id]/edit`):** Profile owners and `ADMIN` users can edit all profile fields, remove existing photos, upload new photos, or promote a photo to primary while maintaining the `2–4` unique photo bound. Non-admin owner edits reset the profile to `PENDING_ADMIN` (`addressVerified = false`, `phoneVerified = false`) for fresh admin review; `SUSPENDED` profiles can only be modified by an `ADMIN`. Removed non-seed photos that are no longer referenced are deleted from storage.
 
 ### FR-4: Contact Request & Privacy Gating
 - **FR-4.1 PII Redaction:** `contactPhone` and `residentialAddress` MUST be returned as `null` in all summary and detail responses unless the viewer is:
@@ -65,7 +66,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 - **FR-6.3 Comprehensive Audit Trail:** Every key event MUST be written to `AuditLog` with user snapshot (`userId`, `userName`, `userPhone`, `userRole`), `action`, `targetId`, `details`, and client `ipAddress`:
   - Auth: `OTP_REQUESTED`, `USER_REGISTERED`, `LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`
   - Discovery: `SEARCH_FILTERED`, `PROFILE_VIEWED`
-  - Submissions & Privacy: `PHOTO_UPLOADED`, `PROFILE_CREATED`, `CONTACT_REQUESTED`, `PROFILE_REPORTED`
+  - Submissions & Privacy: `PHOTO_UPLOADED`, `PROFILE_CREATED`, `PROFILE_UPDATED`, `CONTACT_REQUESTED`, `PROFILE_REPORTED`
   - Admin Decisions: `ADMIN_PROFILE_DECISION`, `ADMIN_CONTACT_DECISION`, `ADMIN_REPORT_RESOLVED`
 - **FR-6.4 Analytics Console:** `GET /api/admin/audit` aggregates platform metrics (total users, total logins, unique logged-in users, total profile views, profile counts by status, contact request counts, open reports, total audit events), top 5 viewed profiles, per-user login/action summaries, and filterable audit logs (by category `ALL`/`AUTH`/`VIEWS`/`CONTACTS`/`PROFILES`/`ADMIN` and keyword search).
 
@@ -76,7 +77,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 - **NFR-1 Senior-Citizen Readability & Accessibility:** High-contrast typography (`Plus Jakarta Sans` headings, `Inter` body text, `JetBrains Mono` codes/tabular numerals), generous tap targets, bottom tab navigation with clear pending badge counts, and dual themes (Dark Slate default + Light Ivory toggle persisted in `localStorage`).
 - **NFR-2 Privacy & Media Hygiene:** Stripping EXIF/GPS camera metadata from every uploaded image protects residential locations before admin contact approval.
 - **NFR-3 Abuse & Rate Protection:** API applies `120 requests/minute` rate limiting (excluding test env), HTTP security headers (`@fastify/helmet`), strict origin allowlisting (`CORS_ORIGIN`), and `trustProxy: true` for accurate client IP tracking behind cloud load balancers.
-- **NFR-4 Offline/PWA Hygiene:** Service worker (`apps/web/public/sw.js`) caches static assets only and explicitly bypasses `/api/` and non-`GET` requests so authenticated session responses and redacted PII are never served stale from browser cache.
+- **NFR-4 Offline/PWA & HTTPS Portability:** Service worker (`apps/web/public/sw.js`) caches static assets only and explicitly bypasses `/api/` and non-`GET` requests so authenticated session responses and redacted PII are never served stale from browser cache. Both cloud hosting (Option 1) and quick-tunnel testing (Option 4 via `cloudflared`) serve the PWA over HTTPS to satisfy mobile browser PWA and cookie requirements.
 
 ---
 
@@ -90,3 +91,5 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 | **2–4 Photo Bound** | Hard minimum of 2, maximum of 4 photos per profile | Single-photo listings reduce trust for families evaluating alliances, while >4 photos bloat storage and mobile bandwidth. |
 | **Sorted Gotra & Hindi Addition** | Alphabetically sort `GOTRAS` & `MOTHER_TONGUES` (with Hindi added) | Faster scanning for elders across all regions (including North/Central Indian Madhwa families speaking Hindi alongside Kannada/Telugu/Tamil/Marathi/Tulu). |
 | **Demo Mode + MSG91 Switch** | `OTP_MODE=demo` for MVP/testing; `OTP_MODE=msg91` for live SMS | Enables zero-cost UAT by family testers and automated testing before committing to DLT-registered SMS templates with MSG91. |
+| **Non-`public` DB Schemas** | Separate PostgreSQL schemas `vivaha.dev`, `vivaha.test`, and `vivaha.prod` | Avoids PostgreSQL's default `public` schema for clean environment isolation and safer multi-environment operation on local and Neon Postgres. |
+| **Co-Located Seed Assets** | Store `seed.json` and sample portraits under `apps/api/prisma/seed-data/` | Keeps database seeding self-contained inside the Prisma workspace after retiring the legacy PowerShell prototype (`legacy-mvp`). |

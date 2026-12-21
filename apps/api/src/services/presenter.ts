@@ -66,9 +66,21 @@ export async function presentProfileDetail(
   storage: IStorageService
 ) {
   const summary = await presentProfileSummary(profile, viewer, contactReq, storage);
+  const canEdit = Boolean(
+    viewer && (viewer.role === 'ADMIN' || viewer.id === profile.ownerUserId)
+  );
+  const sortedPhotos = [...profile.photos].sort((a, b) => a.sortOrder - b.sortOrder);
+
   return {
     ...summary,
     ownerUserId: profile.ownerUserId,
+    canEdit,
+    photoItems: canEdit
+      ? sortedPhotos.map((ph, idx) => ({
+          storageKey: ph.storageKey,
+          url: summary.photos[idx] || `/api/photos/${encodeURIComponent(ph.storageKey)}`
+        }))
+      : [],
     fatherName: profile.fatherName,
     fatherOccupation: profile.fatherOccupation,
     fatherCity: profile.fatherCity,

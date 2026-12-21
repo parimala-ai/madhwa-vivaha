@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  DeleteObjectCommand
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AppEnv } from '../config/env.js';
 
@@ -25,6 +30,7 @@ export interface IStorageService {
   putPhoto(buffer: Buffer, keyPrefix?: string): Promise<StoredPhoto>;
   getPhotoStream(storageKey: string): Promise<{ buffer: Buffer; mimeType: string } | null>;
   getSignedPhotoUrl(storageKey: string): Promise<string | null>;
+  deletePhoto?(storageKey: string): Promise<void>;
 }
 
 /**
@@ -107,6 +113,15 @@ export class LocalStorageService implements IStorageService {
   async getSignedPhotoUrl(_storageKey: string): Promise<string | null> {
     return null;
   }
+
+  async deletePhoto(storageKey: string): Promise<void> {
+    try {
+      const fullPath = this.resolveSafePath(storageKey);
+      await fs.unlink(fullPath);
+    } catch {
+      // Ignore already-removed files or invalid paths during cleanup
+    }
+  }
 }
 
 export class R2StorageService implements IStorageService {
@@ -156,6 +171,12 @@ export class R2StorageService implements IStorageService {
       new GetObjectCommand({ Bucket: this.bucket, Key: storageKey }),
       { expiresIn: 900 }
     );
+  }
+
+  async deletePhoto(storageKey: string): Promise<void> {
+    await this.client
+      .send(new DeleteObjectCommand({ Bucket: this.bucket, Key: storageKey }))
+      .catch(() => {});
   }
 }
 

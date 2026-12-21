@@ -41,8 +41,15 @@ export interface ProfileSummary {
   createdAt: string;
 }
 
+export interface ProfilePhotoItem {
+  storageKey: string;
+  url: string;
+}
+
 export interface ProfileDetail extends ProfileSummary {
   ownerUserId: string;
+  canEdit?: boolean;
+  photoItems?: ProfilePhotoItem[];
   fatherName: string;
   fatherOccupation: string;
   fatherCity: string;

@@ -99,7 +99,21 @@ export default function ProfileDetailPage() {
             <span className="t-label-md muted">Profile ID: {profile.id}</span>
           </div>
         </div>
-        <ThemeToggleButton />
+        <div className="header-actions">
+          {profile.canEdit && (profile.status !== 'SUSPENDED' || user?.role === 'ADMIN') ? (
+            <Link
+              href={`/profile/${encodeURIComponent(profile.id)}/edit`}
+              className="chip chip-tint"
+              style={{ minHeight: 38, padding: '4px 10px' }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 17 }} aria-hidden="true">
+                edit
+              </span>
+              <span>Edit</span>
+            </Link>
+          ) : null}
+          <ThemeToggleButton />
+        </div>
       </header>
 
       <main className="main-content">
@@ -148,11 +162,31 @@ export default function ProfileDetailPage() {
           </div>
 
           <div className="chip-row" style={{ gap: 6 }}>
-            <span className={`badge ${profile.status === 'APPROVED' ? 'badge-success' : 'badge-warning'}`}>
+            <span
+              className={`badge ${
+                profile.status === 'APPROVED'
+                  ? 'badge-success'
+                  : profile.status === 'DECLINED' || profile.status === 'SUSPENDED'
+                    ? 'badge-error'
+                    : 'badge-warning'
+              }`}
+            >
               <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
-                {profile.status === 'APPROVED' ? 'verified' : 'hourglass_top'}
+                {profile.status === 'APPROVED'
+                  ? 'verified'
+                  : profile.status === 'DECLINED' || profile.status === 'SUSPENDED'
+                    ? 'block'
+                    : 'hourglass_top'}
               </span>
-              <span>{profile.status === 'APPROVED' ? 'Admin Verified Profile' : 'Pending Admin Approval'}</span>
+              <span>
+                {profile.status === 'APPROVED'
+                  ? 'Admin Verified Profile'
+                  : profile.status === 'DECLINED'
+                    ? 'Declined by Admin'
+                    : profile.status === 'SUSPENDED'
+                      ? 'Suspended Profile'
+                      : 'Pending Admin Approval'}
+              </span>
             </span>
             {profile.addressVerified && profile.phoneVerified ? (
               <span className="badge badge-success">
@@ -163,6 +197,14 @@ export default function ProfileDetailPage() {
               </span>
             ) : null}
           </div>
+          {profile.canEdit && (profile.status !== 'SUSPENDED' || user?.role === 'ADMIN') ? (
+            <Link href={`/profile/${encodeURIComponent(profile.id)}/edit`} className="btn btn-secondary">
+              <span className="material-symbols-outlined" style={{ fontSize: 19 }} aria-hidden="true">
+                edit
+              </span>
+              <span>Edit Profile &amp; Manage Photos</span>
+            </Link>
+          ) : null}
         </section>
 
         <section className="card">
