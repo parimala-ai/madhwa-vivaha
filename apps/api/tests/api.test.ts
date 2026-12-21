@@ -5,6 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildWhatsAppUrl } from '@madhwa/shared';
 import { buildApp } from '../src/app.js';
 import type { AppEnv } from '../src/config/env.js';
 
@@ -30,7 +31,8 @@ const testEnv: AppEnv = {
   SESSION_SECRET: 'vitest-secret-key-at-least-32-characters-long',
   OTP_MODE: 'demo',
   STORAGE_MODE: 'local',
-  CORS_ORIGIN: 'http://127.0.0.1:3000'
+  CORS_ORIGIN: 'http://127.0.0.1:3000',
+  ADMIN_PASSWORD: 'TestAdmin@2026'
 };
 
 let tmpUploads = '';
@@ -129,22 +131,33 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     expect(blockedPending.statusCode).toBe(403);
     expect(blockedPending.json().demoCode).toBeUndefined();
 
-    // Admin signs in, reviews pending sign-up queue, and approves Ramesh
-    const aOtp = (
-      await app.inject({
-        method: 'POST',
-        url: '/api/auth/send-otp',
-        payload: { phone: '+91 88976 13936' }
-      })
-    ).json();
+    // Admin phone MUST be blocked from SMS/demo OTP
+    const blockedAdminOtp = await app.inject({
+      method: 'POST',
+      url: '/api/auth/send-otp',
+      payload: { phone: '+91 88976 13936' }
+    });
+    expect(blockedAdminOtp.statusCode).toBe(403);
+    expect(blockedAdminOtp.json().demoCode).toBeUndefined();
+
+    // Admin signs in via dedicated password login (/api/auth/admin-login)
+    const badAdminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'WrongPassword1' }
+    });
+    expect(badAdminLogin.statusCode).toBe(401);
+
     const aAuth = (
       await app.inject({
         method: 'POST',
-        url: '/api/auth/verify-otp',
-        payload: { phone: '+91 88976 13936', code: aOtp.demoCode }
+        url: '/api/auth/admin-login',
+        payload: { phone: '+91 88976 13936', password: 'TestAdmin@2026' }
       })
-    ).json();
-    const adminToken = aAuth.token as string;
+    );
+    expect(aAuth.statusCode).toBe(200);
+    expect(aAuth.headers['set-cookie']).toBeDefined();
+    const adminToken = aAuth.json().token as string;
 
     const queueRes = (
       await app.inject({
@@ -312,22 +325,14 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     });
     expect(memberAdminRes.statusCode).toBe(403);
 
-    // Admin signs in & approves profile
-    const aOtp = (
-      await app.inject({
-        method: 'POST',
-        url: '/api/auth/send-otp',
-        payload: { phone: '+91 88976 13936' }
-      })
-    ).json();
-    const aAuth = (
-      await app.inject({
-        method: 'POST',
-        url: '/api/auth/verify-otp',
-        payload: { phone: '+91 88976 13936', code: aOtp.demoCode }
-      })
-    ).json();
-    const adminToken = aAuth.token as string;
+    // Admin signs in via password & approves profile
+    const aAuthRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'TestAdmin@2026' }
+    });
+    expect(aAuthRes.statusCode).toBe(200);
+    const adminToken = aAuthRes.json().token as string;
 
     const approveProf = await app.inject({
       method: 'POST',
@@ -395,6 +400,10 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
       })
     ).json();
     expect(auditRes.analytics.totalUsers).toBe(3);
+    expect(
+      buildWhatsAppUrl('8897613936', 'Namaskara Ashwini')
+    ).toBe('https://wa.me/918897613936?text=Namaskara%20Ashwini');
+    expect(buildWhatsAppUrl('12345')).toBeNull();
     expect(auditRes.analytics.totalLogins).toBeGreaterThanOrEqual(4);
     expect(auditRes.analytics.totalProfileViews).toBeGreaterThanOrEqual(2);
     expect(auditRes.events.some((e: { action: string }) => e.action === 'SIGNUP_REQUESTED')).toBe(
@@ -546,5 +555,54 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     expect(
       auditAfterEdit.events.some((e: { action: string }) => e.action === 'PROFILE_UPDATED')
     ).toBe(true);
+  });
+
+  it('supports admin password rotation and locks after 5 failed password attempts', async () => {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'TestAdmin@2026' }
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const adminToken = loginRes.json().token as string;
+
+    const rotateRes = await app.inject({
+      method: 'POST',
+      url: '/api/admin/change-password',
+      headers: { 'x-session-token': adminToken },
+      payload: { currentPassword: 'TestAdmin@2026', newPassword: 'RotatedAdmin@2026' }
+    });
+    expect(rotateRes.statusCode).toBe(200);
+
+    const oldPwLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'TestAdmin@2026' }
+    });
+    expect(oldPwLogin.statusCode).toBe(401);
+
+    // Trigger 5-attempt lockout (1st failure already incremented to 1)
+    for (let i = 0; i < 3; i++) {
+      const failRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/admin-login',
+        payload: { phone: '+91 88976 13936', password: 'BadPassword!' }
+      });
+      expect(failRes.statusCode).toBe(401);
+    }
+    const fifthFail = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'BadPassword!' }
+    });
+    expect(fifthFail.statusCode).toBe(429);
+
+    // Locked even with valid rotated password
+    const lockedGood = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'RotatedAdmin@2026' }
+    });
+    expect(lockedGood.statusCode).toBe(429);
   });
 });

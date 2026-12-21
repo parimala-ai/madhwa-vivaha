@@ -94,6 +94,7 @@ Backend developers own the Fastify server, authentication/OTP providers, `sharp`
    - `OTP_MODE="demo"` — returns `demoCode` in `/api/auth/send-otp` for testing; set `"msg91"` + `MSG91_AUTH_KEY` + `MSG91_TEMPLATE_ID` for India DLT SMS
    - `STORAGE_MODE="local"` — stores sanitized WebP photos in `apps/api/uploads/`; set `"r2"` + `R2_*` vars for Cloudflare R2 private buckets
    - `CORS_ORIGIN` — comma-separated allowed frontend origins
+   - `ADMIN_PASSWORD` — strong bootstrap password (`8+` chars) for `/admin/login` (`scrypt`-hashed into `User.passwordHash` on seed/first login)
 3. **Start the Backend API in watch mode:**
    ```bash
    npm run dev:api
@@ -169,7 +170,7 @@ npm --workspace=@madhwa/shared run build
 ## 7. Demo Login Accounts (`OTP_MODE="demo"`)
 
 - **Member (`MEMBER`):** `+91 98450 22190` — OTP: `482910` (Srikanth Acharya)
-- **Admin (`ADMIN`):** `+91 88976 13936` — OTP: `482910` (Ashwini)
+- **Admin (`ADMIN`):** `+91 88976 13936` (`Ashwini`) signs in via **`/admin/login`** using `ADMIN_PASSWORD` (SMS/demo OTP is disabled for admin accounts).
 - **New User Sign-Up Flow (Closed Community):** Unregistered numbers cannot obtain an OTP directly; prospective members submit the **Sign Up** tab (`phone`, `name`, optional `referredBy`), and an `ADMIN` approves the request under **Admin → Sign-Ups** before they can sign in.
 
 ---

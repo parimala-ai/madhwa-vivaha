@@ -42,16 +42,19 @@ enum RegistrationStatus {
 }
 
 model User {
-  id                String           @id @default(cuid())
-  phone             String           @unique
-  phoneDisplay      String
-  name              String
-  role              Role             @default(MEMBER)
-  city              String           @default("Bengaluru")
-  relation          String           @default("Verified Community Member")
-  consentAcceptedAt DateTime         @default(now())
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  id                  String           @id @default(cuid())
+  phone               String           @unique
+  phoneDisplay        String
+  name                String
+  role                Role             @default(MEMBER)
+  passwordHash        String?
+  failedLoginAttempts Int              @default(0)
+  lockedUntil         DateTime?
+  city                String           @default("Bengaluru")
+  relation            String           @default("Verified Community Member")
+  consentAcceptedAt   DateTime         @default(now())
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
   sessions        Session[]
   profiles        Profile[]        @relation("ProfileOwner")

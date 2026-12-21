@@ -21,10 +21,11 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 
 ### FR-1: Indian Mobile Authentication & First-Time Onboarding
 - **FR-1.1 Indian Number Validation:** Login MUST accept only valid Indian 10-digit mobile numbers starting with `6`, `7`, `8`, or `9` (allowing optional `+91`, `91`, `0`, spaces, hyphens, or parentheses, normalized to `+91XXXXXXXXXX` and formatted as `+91 XXXXX XXXXX`).
-- **FR-1.2 Closed-Community OTP Gate:** `POST /api/auth/send-otp` and `POST /api/auth/verify-otp` MUST reject any unregistered/unapproved mobile number (`403`) without issuing or sending an OTP.
-- **FR-1.3 Admin-Moderated Sign Up Request:** New prospective members MUST submit the Sign Up form (`POST /api/auth/signup-request`) with valid Indian mobile number, Full Name (`>= 2` chars), and optional **Referred By Name**. Upon submit, the UI informs them that Community Admin will contact them on the provided number for verification. Only after an `ADMIN` approves the request (`POST /api/admin/registrations/:id/decision`) is their `User` account created so they can log in via OTP.
-- **FR-1.4 OTP Expiry & Attempt Limit:** OTP challenges expire after **5 minutes** and lock out after **5 failed verification attempts**.
-- **FR-1.5 Session Persistence:** Successful verification issues a 14-day `httpOnly` cookie session (`mv_session`) and records consent timestamp (`consentAcceptedAt`) for new users.
+- **FR-1.2 Closed-Community OTP Gate:** `POST /api/auth/send-otp` and `POST /api/auth/verify-otp` MUST reject any unregistered/unapproved mobile number (`403`) AND MUST reject any `ADMIN` account (`403`, `ADMIN_OTP_BLOCKED`) without issuing or sending an OTP.
+- **FR-1.3 Admin Password Login (`/admin/login`):** `ADMIN` users authenticate strictly via `POST /api/auth/admin-login` using their mobile number and a `scrypt`-hashed password, with 5-attempt / 15-minute lockout, 24-hour session TTL, and in-app password rotation (`POST /api/admin/change-password`).
+- **FR-1.4 Admin-Moderated Sign Up Request:** New prospective members MUST submit the Sign Up form (`POST /api/auth/signup-request`) with valid Indian mobile number, Full Name (`>= 2` chars), and optional **Referred By Name**. Upon submit, the UI informs them that Community Admin will contact them on the provided number for verification. Only after an `ADMIN` approves the request (`POST /api/admin/registrations/:id/decision`) is their `User` account created so they can log in via OTP.
+- **FR-1.5 OTP Expiry & Attempt Limit:** Member OTP challenges expire after **5 minutes** and lock out after **5 failed verification attempts**.
+- **FR-1.6 Session Persistence:** Successful member verification issues a 14-day `httpOnly` cookie session (`mv_session`); admin password login issues a 24-hour `httpOnly` session.
 
 ### FR-2: Profile Listing, Search & Filtering
 - **FR-2.1 Approved-Only Directory:** `GET /api/profiles` MUST return only profiles with status `APPROVED`.
@@ -88,6 +89,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 | :--- | :--- | :--- |
 | **Login Mechanism** | Mobile number + 6-digit OTP only (no passwords/emails) | Parents and senior elders in the community struggle with password rules and email recovery; Indian mobile numbers are universal and directly tie accounts to traceable phone identities. |
 | **Closed-Community Sign-Up Approval** | Block OTP for unknown numbers; require Sign Up (`phone`, `name`, optional `referredBy`) + Admin approval before `User` creation | Prevents strangers from self-registering or browsing community profiles unverified; lets the admin call and verify new families on their mobile number first. |
+| **Dedicated Admin Password Login (`/admin/login`)** | Block `ADMIN` from SMS/demo OTP; require `scrypt`-hashed password + 5-attempt lockout + 24h session | Prevents anyone who sees the public admin helpline number on About Us from logging in as Admin via demo/intercepted SMS OTP. |
 | **Mandatory Dual Approval** | Both new profiles AND contact requests require `ADMIN` sign-off | Prevents fake/troll listings from going live and stops scrapers or unsolicited callers from harvesting phone numbers and residential addresses merely by signing up. |
 | **2–4 Photo Bound** | Hard minimum of 2, maximum of 4 photos per profile | Single-photo listings reduce trust for families evaluating alliances, while >4 photos bloat storage and mobile bandwidth. |
 | **Sorted Gotra & Hindi Addition** | Alphabetically sort `GOTRAS` & `MOTHER_TONGUES` (with Hindi added) | Faster scanning for elders across all regions (including North/Central Indian Madhwa families speaking Hindi alongside Kannada/Telugu/Tamil/Marathi/Tulu). |

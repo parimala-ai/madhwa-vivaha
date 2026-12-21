@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { buildWhatsAppUrl } from '@madhwa/shared';
 import {
   apiFetch,
   type AdminAuditAnalytics,
@@ -66,6 +67,15 @@ export default function AdminPage() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [auditCategory, setAuditCategory] = useState('ALL');
   const [auditSearch, setAuditSearch] = useState('');
+  const [notifyPrompt, setNotifyPrompt] = useState<{
+    tab: 'registrations' | 'profiles' | 'contacts';
+    title: string;
+    whatsappUrl: string;
+  } | null>(null);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
 
   const loadQueue = useCallback(async () => {
     if (!user || user.role !== 'ADMIN') return;
@@ -119,10 +129,10 @@ export default function AdminPage() {
     }
   }, [authLoading, user, router, tab, loadQueue, loadAudit]);
 
-  async function handleRegistrationDecision(id: string, decision: 'APPROVE' | 'DECLINE') {
+  async function handleRegistrationDecision(reg: AdminRegistrationItem, decision: 'APPROVE' | 'DECLINE') {
     try {
       const res = await apiFetch<{ counts: AdminCounts }>(
-        `/api/admin/registrations/${encodeURIComponent(id)}/decision`,
+        `/api/admin/registrations/${encodeURIComponent(reg.id)}/decision`,
         {
           method: 'POST',
           body: JSON.stringify({ decision })
@@ -134,34 +144,81 @@ export default function AdminPage() {
           ? 'Member approved! They can now sign in with OTP.'
           : 'Sign-up request declined.'
       );
+      const waMsg =
+        decision === 'APPROVE'
+          ? `Namaskara ${reg.name}, your Madhwa Vivaha membership is now approved! You can sign in anytime using your mobile number ${reg.phone}.`
+          : `Namaskara ${reg.name}, regarding your Madhwa Vivaha sign-up request, please reach out to Community Admin (Ashwini) for details.`;
+      const waUrl = buildWhatsAppUrl(reg.phone, waMsg);
+      setNotifyPrompt(
+        waUrl
+          ? {
+              tab: 'registrations',
+              title:
+                decision === 'APPROVE'
+                  ? `Approved ${reg.name} — send WhatsApp welcome?`
+                  : `Declined ${reg.name} — message on WhatsApp?`,
+              whatsappUrl: waUrl
+            }
+          : null
+      );
       await loadQueue();
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Decision failed.');
     }
   }
 
-  async function handleProfileDecision(code: string, decision: 'APPROVE' | 'DECLINE') {
+  async function handleProfileDecision(p: ProfileDetail, decision: 'APPROVE' | 'DECLINE') {
     try {
-      const res = await apiFetch<{ counts: AdminCounts }>(`/api/admin/profiles/${encodeURIComponent(code)}/decision`, {
+      const res = await apiFetch<{ counts: AdminCounts }>(`/api/admin/profiles/${encodeURIComponent(p.id)}/decision`, {
         method: 'POST',
         body: JSON.stringify({ decision })
       });
       setAdminCounts(res.counts);
       showToast(decision === 'APPROVE' ? 'Profile verified and published!' : 'Profile declined.');
+      if (p.contactPhone) {
+        const waMsg =
+          decision === 'APPROVE'
+            ? `Namaskara, profile ${p.fullName} (${p.id}) has been verified and published on Madhwa Vivaha.`
+            : `Namaskara, profile ${p.fullName} (${p.id}) needs updates before publishing on Madhwa Vivaha. Please edit and resubmit.`;
+        const waUrl = buildWhatsAppUrl(p.contactPhone, waMsg);
+        if (waUrl) {
+          setNotifyPrompt({
+            tab: 'profiles',
+            title:
+              decision === 'APPROVE'
+                ? `Published ${p.fullName} (${p.id}) — notify family on WhatsApp?`
+                : `Declined ${p.fullName} (${p.id}) — message family on WhatsApp?`,
+            whatsappUrl: waUrl
+          });
+        }
+      }
       await loadQueue();
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Decision failed.');
     }
   }
 
-  async function handleContactDecision(id: string, decision: 'APPROVE' | 'HOLD') {
+  async function handleContactDecision(r: AdminContactItem, decision: 'APPROVE' | 'HOLD') {
     try {
-      const res = await apiFetch<{ counts: AdminCounts }>(`/api/admin/contact-requests/${encodeURIComponent(id)}/decision`, {
+      const res = await apiFetch<{ counts: AdminCounts }>(`/api/admin/contact-requests/${encodeURIComponent(r.id)}/decision`, {
         method: 'POST',
         body: JSON.stringify({ decision })
       });
       setAdminCounts(res.counts);
       showToast(decision === 'APPROVE' ? 'Contact details shared with requester!' : 'Request held for review.');
+      if (decision === 'APPROVE') {
+        const waUrl = buildWhatsAppUrl(
+          r.requesterPhone,
+          `Namaskara ${r.requesterName}, your contact request for ${r.targetProfileName} (${r.targetProfileId}) on Madhwa Vivaha is approved. Open the app to view the verified phone and address.`
+        );
+        if (waUrl) {
+          setNotifyPrompt({
+            tab: 'contacts',
+            title: `Approved contact request for ${r.requesterName} — notify on WhatsApp?`,
+            whatsappUrl: waUrl
+          });
+        }
+      }
       await loadQueue();
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Decision failed.');
@@ -179,6 +236,33 @@ export default function AdminPage() {
       await loadQueue();
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Failed to resolve report.');
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPw.length < 8) {
+      showToast('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      showToast('New passwords do not match.');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await apiFetch('/api/admin/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword: currentPw, newPassword: newPw })
+      });
+      setCurrentPw('');
+      setNewPw('');
+      setConfirmPw('');
+      showToast('Admin password updated successfully.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update password.');
+    } finally {
+      setPwBusy(false);
     }
   }
 
@@ -208,20 +292,20 @@ export default function AdminPage() {
               You are currently signed in as <strong>{user?.name || 'Member'}</strong>.
             </p>
             <p className="t-body-md muted">
-              To enter Admin view, sign out and log in with an authorized Admin mobile number via SMS OTP.
+              To enter Admin view, sign in with your authorized Admin password at Admin Sign In (SMS OTP is disabled for admin accounts).
             </p>
             <button
               type="button"
               className="btn btn-primary btn-lg"
               onClick={async () => {
                 await logout();
-                router.push('/login');
+                router.push('/admin/login');
               }}
             >
               <span className="material-symbols-outlined" style={{ fontSize: 20 }} aria-hidden="true">
-                logout
+                admin_panel_settings
               </span>
-              <span>Sign Out to Log In as Admin</span>
+              <span>Go to Admin Sign In</span>
             </button>
           </section>
         </main>
@@ -291,6 +375,34 @@ export default function AdminPage() {
           </button>
         </div>
 
+        {notifyPrompt && notifyPrompt.tab === tab ? (
+          <div className="alert-banner alert-success" style={{ flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span className="t-label-lg">{notifyPrompt.title}</span>
+              <button
+                type="button"
+                className="btn btn-subtle btn-sm"
+                onClick={() => setNotifyPrompt(null)}
+                aria-label="Dismiss notification prompt"
+              >
+                Dismiss
+              </button>
+            </div>
+            <a
+              href={notifyPrompt.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-primary"
+              onClick={() => setNotifyPrompt(null)}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 18 }} aria-hidden="true">
+                chat
+              </span>
+              <span>Send WhatsApp Notification</span>
+            </a>
+          </div>
+        ) : null}
+
         {tab === 'registrations' ? (
           <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {pendingRegistrations.length === 0 ? (
@@ -312,14 +424,37 @@ export default function AdminPage() {
                   </span>
                   <h2 className="t-title-lg">{reg.name}</h2>
                   <div className="sub-box">
-                    <span className="t-label-sm muted">Mobile Number (tap to call &amp; verify)</span>
-                    <a
-                      href={`tel:${reg.phone}`}
-                      className="t-mono primary-text tabular-nums"
-                      style={{ textDecoration: 'none' }}
-                    >
-                      {reg.phone}
-                    </a>
+                    <span className="t-label-sm muted">Mobile Number (call or WhatsApp to verify)</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <a
+                        href={`tel:${reg.phone}`}
+                        className="t-mono primary-text tabular-nums"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        {reg.phone}
+                      </a>
+                      {buildWhatsAppUrl(
+                        reg.phone,
+                        `Namaskara ${reg.name}, this is Ashwini from Madhwa Vivaha. Thank you for signing up${reg.referredBy ? ` (referred by ${reg.referredBy})` : ''}. Could we have a brief call to verify your community details?`
+                      ) ? (
+                        <a
+                          href={
+                            buildWhatsAppUrl(
+                              reg.phone,
+                              `Namaskara ${reg.name}, this is Ashwini from Madhwa Vivaha. Thank you for signing up${reg.referredBy ? ` (referred by ${reg.referredBy})` : ''}. Could we have a brief call to verify your community details?`
+                            )!
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-subtle btn-sm"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
+                            chat
+                          </span>
+                          <span>WhatsApp</span>
+                        </a>
+                      ) : null}
+                    </div>
                     <span className="t-body-md muted">
                       Referred by: <strong>{reg.referredBy || 'Not provided'}</strong>
                     </span>
@@ -331,14 +466,14 @@ export default function AdminPage() {
                     <button
                       type="button"
                       className="btn btn-primary"
-                      onClick={() => handleRegistrationDecision(reg.id, 'APPROVE')}
+                      onClick={() => handleRegistrationDecision(reg, 'APPROVE')}
                     >
                       Approve Member
                     </button>
                     <button
                       type="button"
                       className="btn btn-danger"
-                      onClick={() => handleRegistrationDecision(reg.id, 'DECLINE')}
+                      onClick={() => handleRegistrationDecision(reg, 'DECLINE')}
                     >
                       Decline
                     </button>
@@ -381,21 +516,45 @@ export default function AdminPage() {
                   </div>
                   <p className="t-body-md">{p.bio}</p>
                   <div className="sub-box">
-                    <span className="t-body-md tabular-nums">Phone: {p.contactPhone}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="t-body-md tabular-nums">Phone: {p.contactPhone}</span>
+                      {p.contactPhone &&
+                      buildWhatsAppUrl(
+                        p.contactPhone,
+                        `Namaskara, this is Ashwini from Madhwa Vivaha verifying profile ${p.fullName} (${p.id}).`
+                      ) ? (
+                        <a
+                          href={
+                            buildWhatsAppUrl(
+                              p.contactPhone,
+                              `Namaskara, this is Ashwini from Madhwa Vivaha verifying profile ${p.fullName} (${p.id}).`
+                            )!
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-subtle btn-sm"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
+                            chat
+                          </span>
+                          <span>WhatsApp</span>
+                        </a>
+                      ) : null}
+                    </div>
                     <span className="t-body-md muted">Address: {p.residentialAddress}</span>
                   </div>
                   <div className="grid-2">
                     <button
                       type="button"
                       className="btn btn-primary"
-                      onClick={() => handleProfileDecision(p.id, 'APPROVE')}
+                      onClick={() => handleProfileDecision(p, 'APPROVE')}
                     >
                       Approve &amp; Verify
                     </button>
                     <button
                       type="button"
                       className="btn btn-danger"
-                      onClick={() => handleProfileDecision(p.id, 'DECLINE')}
+                      onClick={() => handleProfileDecision(p, 'DECLINE')}
                     >
                       Decline
                     </button>
@@ -432,18 +591,41 @@ export default function AdminPage() {
                     Requester: {r.requesterRelation} ({r.requesterPhone})
                   </p>
                   {r.note ? <p className="t-body-md">{r.note}</p> : null}
+                  {buildWhatsAppUrl(
+                    r.requesterPhone,
+                    `Namaskara ${r.requesterName}, regarding your Madhwa Vivaha contact request for ${r.targetProfileName} (${r.targetProfileId})...`
+                  ) ? (
+                    <div>
+                      <a
+                        href={
+                          buildWhatsAppUrl(
+                            r.requesterPhone,
+                            `Namaskara ${r.requesterName}, regarding your Madhwa Vivaha contact request for ${r.targetProfileName} (${r.targetProfileId})...`
+                          )!
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-subtle btn-sm"
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
+                          chat
+                        </span>
+                        <span>Message Requester on WhatsApp</span>
+                      </a>
+                    </div>
+                  ) : null}
                   <div className="grid-2">
                     <button
                       type="button"
                       className="btn btn-primary"
-                      onClick={() => handleContactDecision(r.id, 'APPROVE')}
+                      onClick={() => handleContactDecision(r, 'APPROVE')}
                     >
                       Share Contact
                     </button>
                     <button
                       type="button"
                       className="btn btn-danger"
-                      onClick={() => handleContactDecision(r.id, 'HOLD')}
+                      onClick={() => handleContactDecision(r, 'HOLD')}
                     >
                       Hold
                     </button>
@@ -625,6 +807,55 @@ export default function AdminPage() {
                   ))
                 )}
               </div>
+            </div>
+
+            <div className="card">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="material-symbols-outlined primary-text" style={{ fontSize: 22 }} aria-hidden="true">
+                  shield_lock
+                </span>
+                <h2 className="t-title-lg">Change Admin Password</h2>
+              </div>
+              <p className="t-body-md muted">
+                Rotate your administrator password here anytime. Changing it revokes any other active admin sessions.
+              </p>
+              <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field">
+                  <span className="t-label-md">Current Password *</span>
+                  <input
+                    className="input"
+                    type="password"
+                    required
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="t-label-md">New Password (min 8 characters) *</span>
+                  <input
+                    className="input"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="t-label-md">Confirm New Password *</span>
+                  <input
+                    className="input"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmPw}
+                    onChange={(e) => setConfirmPw(e.target.value)}
+                  />
+                </label>
+                <button type="submit" className="btn btn-primary" disabled={pwBusy}>
+                  {pwBusy ? 'Updating…' : 'Update Admin Password'}
+                </button>
+              </form>
             </div>
           </section>
         ) : null}

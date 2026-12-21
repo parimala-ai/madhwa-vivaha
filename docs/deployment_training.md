@@ -101,6 +101,7 @@ git push origin main
    - `R2_ACCESS_KEY_ID`
    - `R2_SECRET_ACCESS_KEY`
    - `R2_BUCKET_NAME` = `madhwa-vivaha-photos`
+   - `ADMIN_PASSWORD` = *(choose a strong password, `8+` characters, used at `/admin/login`)*
 
 ---
 
@@ -116,6 +117,7 @@ git push origin main
    - `R2_ACCESS_KEY_ID` = *(from Step 3.3)*
    - `R2_SECRET_ACCESS_KEY` = *(from Step 3.3)*
    - `R2_BUCKET_NAME` = `madhwa-vivaha-photos`
+   - `ADMIN_PASSWORD` = *(choose a strong password, `8+` characters, used at `/admin/login`)*
 5. Click **Apply** and wait 3–5 minutes for status **Live**.
 6. Copy your new Render URL (for example: `https://madhwa-vivaha-api.onrender.com`).
 7. **Test it in your browser:** Open `https://madhwa-vivaha-api.onrender.com/api/health`.
@@ -191,7 +193,7 @@ Run these checks on your mobile phone after every deployment before telling stak
 5. **Add / Edit Profile & Photos:**
    - Sign in as Member (`+91 98450 22190`), go to **Add** (or open a submitted profile → **Edit & Manage Photos**), upload 2 photos, remove one, upload a replacement, and save → confirm it enters **Pending Admin Approval** (`status = PENDING_ADMIN`).
 6. **Admin Approval & Audit Check:**
-   - Log in as Admin (`+91 88976 13936`, OTP `482910`) → open **Admin** tab → approve the pending Sign-Up and profile → open **Audit & Analytics** tab and confirm your recent actions appear in the log.
+   - Go to `/admin/login`, sign in as Admin (`+91 88976 13936`) using your `ADMIN_PASSWORD` (note: SMS OTP is disabled for admin accounts) → approve the pending Sign-Up and profile → open **Audit & Analytics** tab and confirm your recent actions appear in the log.
 
 ---
 

@@ -46,7 +46,11 @@ const CATEGORY_ACTIONS: Record<string, string[]> = {
   AUTH: [
     'SIGNUP_REQUESTED',
     'OTP_REQUESTED',
+    'ADMIN_OTP_BLOCKED',
     'LOGIN_BLOCKED_UNAPPROVED',
+    'ADMIN_LOGIN_SUCCESS',
+    'ADMIN_LOGIN_FAILED',
+    'ADMIN_LOGIN_LOCKED',
     'USER_REGISTERED',
     'LOGIN_SUCCESS',
     'LOGIN_FAILED',
@@ -56,6 +60,7 @@ const CATEGORY_ACTIONS: Record<string, string[]> = {
   CONTACTS: ['CONTACT_REQUESTED', 'ADMIN_CONTACT_DECISION'],
   PROFILES: ['PROFILE_CREATED', 'PROFILE_UPDATED', 'PHOTO_UPLOADED', 'ADMIN_PROFILE_DECISION'],
   ADMIN: [
+    'ADMIN_PASSWORD_CHANGED',
     'ADMIN_REGISTRATION_DECISION',
     'ADMIN_PROFILE_DECISION',
     'ADMIN_CONTACT_DECISION',
@@ -87,10 +92,10 @@ export async function getAdminAuditAndAnalytics(
     actionCountsByUser
   ] = await Promise.all([
     prisma.user.count(),
-    prisma.auditLog.count({ where: { action: 'LOGIN_SUCCESS' } }),
+    prisma.auditLog.count({ where: { action: { in: ['LOGIN_SUCCESS', 'ADMIN_LOGIN_SUCCESS'] } } }),
     prisma.auditLog.groupBy({
       by: ['userId'],
-      where: { action: 'LOGIN_SUCCESS', userId: { not: null } }
+      where: { action: { in: ['LOGIN_SUCCESS', 'ADMIN_LOGIN_SUCCESS'] }, userId: { not: null } }
     }),
     prisma.auditLog.count({ where: { action: 'PROFILE_VIEWED' } }),
     prisma.profile.count({ where: { status: 'APPROVED' } }),
@@ -111,7 +116,7 @@ export async function getAdminAuditAndAnalytics(
     prisma.user.findMany({ orderBy: { createdAt: 'desc' } }),
     prisma.auditLog.groupBy({
       by: ['userId'],
-      where: { action: 'LOGIN_SUCCESS', userId: { not: null } },
+      where: { action: { in: ['LOGIN_SUCCESS', 'ADMIN_LOGIN_SUCCESS'] }, userId: { not: null } },
       _count: { _all: true },
       _max: { createdAt: true }
     }),

@@ -16,7 +16,8 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: z.string().optional(),
   R2_BUCKET_NAME: z.string().optional(),
   MSG91_AUTH_KEY: z.string().optional(),
-  MSG91_TEMPLATE_ID: z.string().optional()
+  MSG91_TEMPLATE_ID: z.string().optional(),
+  ADMIN_PASSWORD: z.string().min(8).optional()
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

@@ -1,13 +1,15 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
-import type { PrismaClient, Prisma } from '@prisma/client';
+import type { PrismaClient, Prisma, User } from '@prisma/client';
 import {
+  adminLoginSchema,
+  changeAdminPasswordSchema,
   contactDecisionSchema,
   createContactRequestSchema,
   createProfileSchema,
@@ -24,11 +26,13 @@ import {
 } from '@madhwa/shared';
 import type { AppEnv } from './config/env.js';
 import {
+  extractSessionToken,
   makeAuthGuards,
   SESSION_COOKIE_NAME,
   SESSION_TTL_DAYS,
   hashSessionToken
 } from './plugins/auth.js';
+import { hashPassword, verifyPassword } from './services/password.js';
 import {
   createOtpProvider,
   generateOtpCode,
@@ -206,6 +210,20 @@ export async function buildApp(opts: BuildAppOptions) {
       });
     }
 
+    if (existingUser.role === 'ADMIN') {
+      await writeAuditLog(prisma, {
+        user: existingUser,
+        fallbackPhone: displayPhone,
+        action: 'ADMIN_OTP_BLOCKED',
+        details: `Blocked SMS/Demo OTP attempt for admin mobile ${displayPhone}`,
+        ipAddress: req.ip
+      });
+      return reply.code(403).send({
+        error: 'SMS OTP is disabled for admin accounts. Please use the dedicated Admin Sign In (/admin/login).',
+        isAdminAccount: true
+      });
+    }
+
     const code = generateOtpCode(normPhone, env.OTP_MODE);
     const codeHash = hashOtpCode(normPhone, code, env.SESSION_SECRET);
 
@@ -237,6 +255,50 @@ export async function buildApp(opts: BuildAppOptions) {
     };
   });
 
+  async function issueUserSession(
+    user: User,
+    req: FastifyRequest,
+    reply: FastifyReply,
+    ttlHours: number
+  ) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashSessionToken(rawToken, env.SESSION_SECRET);
+    const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
+
+    await prisma.session.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+        ipAddress: req.ip,
+        expiresAt
+      }
+    });
+
+    reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: env.NODE_ENV === 'production',
+      path: '/',
+      expires: expiresAt
+    });
+
+    const adminCounts = await getAdminCounts(prisma);
+    return {
+      token: rawToken,
+      user: {
+        id: user.id,
+        phone: user.phoneDisplay,
+        name: user.name,
+        role: user.role,
+        city: user.city,
+        relation: user.relation
+      },
+      isNewUser: false,
+      adminCounts
+    };
+  }
+
   app.post('/api/auth/verify-otp', async (req, reply) => {
     const parsed = verifyOtpSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -258,6 +320,19 @@ export async function buildApp(opts: BuildAppOptions) {
       });
       return reply.code(403).send({
         error: 'Account not approved yet. Please submit Sign Up and wait for admin verification.'
+      });
+    }
+
+    if (user.role === 'ADMIN') {
+      await writeAuditLog(prisma, {
+        user,
+        fallbackPhone: displayPhone,
+        action: 'ADMIN_OTP_BLOCKED',
+        details: `Blocked OTP verification attempt for admin mobile ${displayPhone}`,
+        ipAddress: req.ip
+      });
+      return reply.code(403).send({
+        error: 'SMS OTP is disabled for admin accounts. Please use Admin Sign In (/admin/login).'
       });
     }
 
@@ -293,20 +368,6 @@ export async function buildApp(opts: BuildAppOptions) {
       data: { consumedAt: new Date() }
     });
 
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = hashSessionToken(rawToken, env.SESSION_SECRET);
-    const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
-
-    await prisma.session.create({
-      data: {
-        userId: user.id,
-        tokenHash,
-        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
-        ipAddress: req.ip,
-        expiresAt
-      }
-    });
-
     await writeAuditLog(prisma, {
       user,
       action: 'LOGIN_SUCCESS',
@@ -315,28 +376,102 @@ export async function buildApp(opts: BuildAppOptions) {
       ipAddress: req.ip
     });
 
-    reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: env.NODE_ENV === 'production',
-      path: '/',
-      expires: expiresAt
+    return issueUserSession(user, req, reply, SESSION_TTL_DAYS * 24);
+  });
+
+  app.post('/api/auth/admin-login', async (req, reply) => {
+    const parsed = adminLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid credentials.' });
+    }
+    const normPhone = normalizeIndianPhone(parsed.data.phone);
+    if (!normPhone) {
+      return reply.code(400).send({ error: 'Valid Indian mobile number is required.' });
+    }
+    const displayPhone = formatIndianPhoneDisplay(normPhone);
+
+    const user = await prisma.user.findUnique({ where: { phone: normPhone } });
+    if (!user || user.role !== 'ADMIN') {
+      await writeAuditLog(prisma, {
+        fallbackPhone: displayPhone,
+        action: 'ADMIN_LOGIN_FAILED',
+        details: `Admin login attempted with non-admin mobile ${displayPhone}`,
+        ipAddress: req.ip
+      });
+      return reply.code(401).send({ error: 'Invalid admin credentials.' });
+    }
+
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      await writeAuditLog(prisma, {
+        user,
+        action: 'ADMIN_LOGIN_LOCKED',
+        targetId: user.id,
+        details: `Blocked admin login while account locked (${displayPhone})`,
+        ipAddress: req.ip
+      });
+      return reply.code(429).send({
+        error: 'Too many failed password attempts. Please wait 15 minutes and try again.'
+      });
+    }
+
+    let storedHash = user.passwordHash;
+    if (!storedHash && env.ADMIN_PASSWORD) {
+      storedHash = await hashPassword(env.ADMIN_PASSWORD);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: storedHash }
+      });
+    }
+    if (!storedHash) {
+      return reply.code(503).send({
+        error: 'Admin password is not configured. Set ADMIN_PASSWORD on the server first.'
+      });
+    }
+
+    const valid = await verifyPassword(parsed.data.password, storedHash);
+    if (!valid) {
+      const nextAttempts = user.failedLoginAttempts + 1;
+      const shouldLock = nextAttempts >= 5;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginAttempts: shouldLock ? 0 : nextAttempts,
+          lockedUntil: shouldLock ? new Date(Date.now() + 15 * 60 * 1000) : null
+        }
+      });
+      await writeAuditLog(prisma, {
+        user,
+        action: shouldLock ? 'ADMIN_LOGIN_LOCKED' : 'ADMIN_LOGIN_FAILED',
+        targetId: user.id,
+        details: shouldLock
+          ? `Admin account locked for 15 minutes after 5 failed password attempts (${displayPhone})`
+          : `Failed admin password attempt (${nextAttempts}/5) for ${displayPhone}`,
+        ipAddress: req.ip
+      });
+      return reply.code(shouldLock ? 429 : 401).send({
+        error: shouldLock
+          ? 'Too many failed password attempts. Account locked for 15 minutes.'
+          : 'Invalid admin credentials.'
+      });
+    }
+
+    if (user.failedLoginAttempts > 0 || user.lockedUntil) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null }
+      });
+    }
+
+    await writeAuditLog(prisma, {
+      user,
+      action: 'ADMIN_LOGIN_SUCCESS',
+      targetId: user.id,
+      details: `Admin signed in via password: ${user.name} (${displayPhone})`,
+      ipAddress: req.ip
     });
 
-    const adminCounts = await getAdminCounts(prisma);
-    return {
-      token: rawToken,
-      user: {
-        id: user.id,
-        phone: user.phoneDisplay,
-        name: user.name,
-        role: user.role,
-        city: user.city,
-        relation: user.relation
-      },
-      isNewUser: false,
-      adminCounts
-    };
+    // Shorter 24h session TTL for privileged admin sessions
+    return issueUserSession(user, req, reply, 24);
   });
 
   app.get('/api/auth/me', { preHandler: requireAuth }, async (req) => {
@@ -1252,6 +1387,51 @@ export async function buildApp(opts: BuildAppOptions) {
       ...result,
       counts
     };
+  });
+
+  app.post('/api/admin/change-password', { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = req.currentUser!;
+    const parsed = changeAdminPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ error: parsed.error.issues[0]?.message || 'Invalid password input.' });
+    }
+
+    const currentHash = admin.passwordHash;
+    if (currentHash) {
+      const matches = await verifyPassword(parsed.data.currentPassword, currentHash);
+      if (!matches) {
+        return reply.code(400).send({ error: 'Current password is incorrect.' });
+      }
+    } else if (env.ADMIN_PASSWORD && parsed.data.currentPassword !== env.ADMIN_PASSWORD) {
+      return reply.code(400).send({ error: 'Current password is incorrect.' });
+    }
+
+    const nextHash = await hashPassword(parsed.data.newPassword);
+    await prisma.user.update({
+      where: { id: admin.id },
+      data: { passwordHash: nextHash, failedLoginAttempts: 0, lockedUntil: null }
+    });
+
+    const rawTok = extractSessionToken(req);
+    const keepHash = rawTok ? hashSessionToken(rawTok, env.SESSION_SECRET) : '';
+    await prisma.session.deleteMany({
+      where: {
+        userId: admin.id,
+        ...(keepHash ? { tokenHash: { not: keepHash } } : {})
+      }
+    });
+
+    await writeAuditLog(prisma, {
+      user: admin,
+      action: 'ADMIN_PASSWORD_CHANGED',
+      targetId: admin.id,
+      details: `Admin ${admin.name} rotated admin password`,
+      ipAddress: req.ip
+    });
+
+    return { ok: true };
   });
 
   return app;

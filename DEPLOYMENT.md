@@ -36,6 +36,7 @@ This guide covers:
    - `DATABASE_URL`: Your Neon connection string ending with `&schema=vivaha.prod`
    - `CORS_ORIGIN`: Temporarily `*` (once Vercel deploys in Step 5, update this to `https://<your-vercel-app>.vercel.app`)
    - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
+   - `ADMIN_PASSWORD`: A strong password (`8+` chars) for Admin Sign In at `/admin/login` (SMS OTP is disabled for `ADMIN` accounts)
 4. Wait for the Render service to go **Live**, and copy its URL (e.g. `https://madhwa-vivaha-api.onrender.com`).
 5. Verify health in browser: `https://madhwa-vivaha-api.onrender.com/api/health` → `{"ok":true,"service":"madhwa-vivaha-api","otpMode":"demo"}`.
 
@@ -84,7 +85,7 @@ npm.cmd --workspace=@madhwa/api run prisma:seed
 3. Test:
    - Attempting Sign In with an unregistered Indian mobile number → confirm OTP is blocked (`403`)
    - Submitting **Sign Up** (`phone`, `name`, optional `referredBy`) → confirm admin-contact confirmation screen
-   - Signing in as Demo Admin (`+91 88976 13936`, OTP `482910`) → approve the Sign-Up & profile, and check **Audit & Analytics**
+   - Signing in as Admin (`+91 88976 13936`) at **`/admin/login`** using your `ADMIN_PASSWORD` → approve the Sign-Up & profile, and check **Audit & Analytics**
 
 ---
 

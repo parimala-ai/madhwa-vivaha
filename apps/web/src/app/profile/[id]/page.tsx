@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { REPORT_REASONS } from '@madhwa/shared';
+import { buildWhatsAppUrl, REPORT_REASONS } from '@madhwa/shared';
 import { apiFetch, type AdminCounts, type ProfileDetail } from '@/lib/api';
 import { useApp } from '@/lib/context';
 import { BottomNav, SignOutButton, ThemeToggleButton } from '@/components/Shell';
@@ -270,15 +270,39 @@ export default function ProfileDetailPage() {
                 <span className="t-label-md">Admin Approved Contact Sharing</span>
               </div>
               <div className="sub-box">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span className="t-label-sm muted">Verified Parent / Guardian Phone</span>
-                  <a
-                    href={`tel:${profile.contactPhone || ''}`}
-                    className="t-mono primary-text tabular-nums"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    {profile.contactPhone}
-                  </a>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <a
+                      href={`tel:${profile.contactPhone || ''}`}
+                      className="t-mono primary-text tabular-nums"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      {profile.contactPhone}
+                    </a>
+                    {profile.contactPhone &&
+                    buildWhatsAppUrl(
+                      profile.contactPhone,
+                      `Namaskara, we received your verified contact details on Madhwa Vivaha for ${profile.fullName} (${profile.id}) and would like to connect.`
+                    ) ? (
+                      <a
+                        href={
+                          buildWhatsAppUrl(
+                            profile.contactPhone,
+                            `Namaskara, we received your verified contact details on Madhwa Vivaha for ${profile.fullName} (${profile.id}) and would like to connect.`
+                          )!
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-primary btn-sm"
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
+                          chat
+                        </span>
+                        <span>WhatsApp</span>
+                      </a>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="divider-top" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span className="t-label-sm muted">Verified Residential Address</span>

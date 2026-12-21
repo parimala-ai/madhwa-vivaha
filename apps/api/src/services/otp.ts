@@ -10,7 +10,7 @@ export interface IOtpProvider {
   sendOtp(normalizedPhone: string, code: string): Promise<OtpDeliveryResult>;
 }
 
-const DEMO_FIXED_PHONES = new Set(['+919845022190', '+918897613936', '+919845166710']);
+const DEMO_FIXED_PHONES = new Set(['+919845022190', '+919845166710']);
 
 export function generateOtpCode(normalizedPhone: string, mode: 'demo' | 'msg91'): string {
   if (mode === 'demo' && DEMO_FIXED_PHONES.has(normalizedPhone)) {

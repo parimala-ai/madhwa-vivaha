@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { loadEnv } from '../src/config/env.js';
+import { hashPassword } from '../src/services/password.js';
 import { createStorageService } from '../src/services/storage.js';
 
 const prisma = new PrismaClient();
@@ -66,16 +67,26 @@ async function main() {
 
   // Upsert core users + owner placeholders
   const userIdMap = new Map<string, string>();
+  const adminBootstrapHash = env.ADMIN_PASSWORD ? await hashPassword(env.ADMIN_PASSWORD) : null;
   for (const u of seed.users) {
     const normPhone = '+' + u.phone.replace(/[^\d]/g, '');
+    const targetRole = u.role.toUpperCase() === 'ADMIN' ? 'ADMIN' : 'MEMBER';
+    const existingUser = await prisma.user.findUnique({ where: { phone: normPhone } });
+    const needsBootstrapPassword =
+      targetRole === 'ADMIN' && !existingUser?.passwordHash && adminBootstrapHash;
     const saved = await prisma.user.upsert({
       where: { phone: normPhone },
-      update: { name: u.name, role: u.role.toUpperCase() === 'ADMIN' ? 'ADMIN' : 'MEMBER' },
+      update: {
+        name: u.name,
+        role: targetRole,
+        ...(needsBootstrapPassword ? { passwordHash: adminBootstrapHash } : {})
+      },
       create: {
         phone: normPhone,
         phoneDisplay: u.phone,
         name: u.name,
-        role: u.role.toUpperCase() === 'ADMIN' ? 'ADMIN' : 'MEMBER',
+        role: targetRole,
+        ...(needsBootstrapPassword ? { passwordHash: adminBootstrapHash } : {}),
         city: u.city,
         relation: u.relation
       }

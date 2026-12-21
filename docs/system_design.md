@@ -37,6 +37,7 @@ flowchart LR
 | **Same-Origin `/api/*` Rewrite Proxy** | Browser calls `/api/*` on Next.js origin (`next.config.ts`), which proxies to `API_INTERNAL_URL` | Calling Render API domain directly from client JS with cross-site cookies | Eliminates third-party `SameSite=None` cookie rejection on iOS Safari / mobile PWAs and simplifies CORS. The `mv_session` cookie remains `httpOnly` and `sameSite: 'lax'`. |
 | **Opaque DB Sessions vs. Stateless JWT** | 32-byte random token HMAC-SHA256 hashed in `Session` table (`SESSION_TTL_DAYS=14`) | Stateless JWT in cookie or `localStorage` | Allows immediate server-side session revocation on logout or account/admin changes, keeps user roles (`MEMBER` vs `ADMIN`) live from the database on every request, and prevents exposing user metadata client-side. |
 | **Hashed OTP Challenges** | `OtpChallenge` stores `HMAC-SHA256(phone:code, SESSION_SECRET)` with `expiresAt` (5 min) and `attempts` counter (max 5) | Plaintext OTPs in DB or in-memory map | Survives server restarts, prevents plaintext OTP exposure on DB read, and blocks brute-force guessing on 6-digit codes. |
+| **Admin Password Auth (`scrypt`) vs. Admin SMS OTP** | Separate `/admin/login` with Node `crypto.scrypt` (`timingSafeEqual`), 5-attempt/15m lock, 24h session TTL; `ADMIN` blocked on `/api/auth/send-otp` | Allowing SMS/demo OTP for `ADMIN` accounts | Admin phone is listed on About Us as helpline, and `OTP_MODE=demo` displays OTPs; blocking SMS OTP on `ADMIN` prevents impersonation via phone knowledge or SIM swap. |
 | **Server-Side `sharp` Sanitization + Private Photo Gate** | Upload buffer verified via `sharp().metadata()`, auto-rotated, resized `<=1200px`, stripped of EXIF/GPS, encoded as WebP `84%`; served via `/api/photos/*` | Direct browser-to-S3 presigned PUTs or public bucket URLs | Direct uploads skip server byte inspection and risk leaking raw smartphone GPS coordinates embedded in JPEG EXIF tags. Routing `/api/photos/*` through Fastify enforces `APPROVED` status / draft-owner / admin checks before returning bytes (local) or issuing short-lived 15-minute signed R2 URLs. |
 | **Presenter-Level PII Redaction** | `presentProfileSummary` & `presentProfileDetail` set `contactPhone: null` and `residentialAddress: null` unless authorized | Filtering or hiding phone/address only in React components | Prevents scraping unapproved contact details from raw JSON network responses. |
 | **Provider Interfaces (`IOtpProvider`, `IStorageService`)** | Strategy pattern toggled by `OTP_MODE` (`demo`/`msg91`) and `STORAGE_MODE` (`local`/`r2`) | Hardcoding cloud SDKs | Zero-dependency local development and deterministic automated testing (`vitest`) with zero cloud cost, while production switches purely via environment variables. |
@@ -125,7 +126,8 @@ stateDiagram-v2
 | **Health** | `GET /api/health` | Public | Runs `SELECT 1` DB check and returns `{ ok, service, otpMode }`. |
 | **Auth** | `POST /api/auth/signup-request` | Public | Submits `RegistrationRequest` (`phone`, `name`, optional `referredBy`) for admin verification. |
 | **Auth** | `POST /api/auth/send-otp` | Public (Approved Only) | Rejects unapproved numbers (`403`); creates `OtpChallenge` and sends OTP for approved users. |
-| **Auth** | `POST /api/auth/verify-otp` | Public (Approved Only) | Verifies OTP for approved `User`, creates `Session`, sets `mv_session` cookie. |
+| **Auth** | `POST /api/auth/verify-otp` | Public (Approved Members Only) | Verifies OTP for approved `MEMBER` `User` (rejects `ADMIN`), creates `Session`, sets `mv_session` cookie. |
+| **Auth** | `POST /api/auth/admin-login` | Public (`ADMIN` Password) | Verifies `ADMIN` `scrypt` password with 5-attempt/15m lockout; creates 24h `Session` & `mv_session` cookie. |
 | **Auth** | `GET /api/auth/me` | `requireAuth` | Returns active `user` and `adminCounts`. |
 | **Auth** | `POST /api/auth/logout` | Optional | Deletes matching DB `Session`, writes `LOGOUT` audit, clears cookie. |
 | **Media** | `POST /api/uploads` | `requireAuth` | Validates, strips EXIF, converts image to WebP, returns `storageKey` & photo URL. |
@@ -143,6 +145,7 @@ stateDiagram-v2
 | **Admin** | `POST /api/admin/contact-requests/:id/decision` | `requireAdmin` | Approves (`APPROVED`) or holds (`HELD`) a contact request. |
 | **Admin** | `POST /api/admin/reports/:id/resolve` | `requireAdmin` | Atomically resolves report (`DISMISS` or `SUSPEND_PROFILE` -> sets `Profile.status = SUSPENDED`). |
 | **Admin** | `GET /api/admin/audit` | `requireAdmin` | Returns platform analytics, top 5 viewed profiles, per-user summaries, and latest 150 filtered audit events. |
+| **Admin** | `POST /api/admin/change-password` | `requireAdmin` | Verifies current password, stores new `scrypt` `passwordHash`, revokes other admin sessions, logs `ADMIN_PASSWORD_CHANGED`. |
 
 ---
 
@@ -181,3 +184,4 @@ For rapid device testing before cloud provisioning, [scripts/mobile-tunnel.ps1](
 | `CORS_ORIGIN` | `http://127.0.0.1:3000,http://localhost:3000` | Comma-separated allowed browser origins. |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | Required if `STORAGE_MODE=r2` | Cloudflare R2 S3 API credentials and private bucket name. |
 | `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | Required if `OTP_MODE=msg91` | MSG91 v5 OTP credentials and DLT-approved template ID. |
+| `ADMIN_PASSWORD` | Optional (`8+` chars) | Initial bootstrap password for `ADMIN` `/admin/login` (hashed via `scrypt` on seed/first login; ignored once DB `passwordHash` is set). |

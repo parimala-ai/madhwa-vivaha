@@ -52,6 +52,16 @@ export function formatIndianPhoneDisplay(raw: string): string {
   return `+91 ${match[1]} ${match[2]}`;
 }
 
+export function buildWhatsAppUrl(raw: string, message?: string): string | null {
+  const norm = normalizeIndianPhone(raw);
+  if (!norm) return null;
+  const digits = norm.replace(/^\+/, '');
+  if (!message?.trim()) {
+    return `https://wa.me/${digits}`;
+  }
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message.trim())}`;
+}
+
 export const indianPhoneSchema = z
   .string()
   .trim()
@@ -77,6 +87,19 @@ export const signupRequestSchema = z.object({
 
 export const registrationDecisionSchema = z.object({
   decision: z.enum(['APPROVE', 'DECLINE'])
+});
+
+export const adminLoginSchema = z.object({
+  phone: indianPhoneSchema,
+  password: z.string().min(1, 'Admin password is required.').max(128)
+});
+
+export const changeAdminPasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required.').max(128),
+  newPassword: z
+    .string()
+    .min(8, 'New password must be at least 8 characters.')
+    .max(128, 'New password must be 128 characters or fewer.')
 });
 
 export const createProfileSchema = z.object({

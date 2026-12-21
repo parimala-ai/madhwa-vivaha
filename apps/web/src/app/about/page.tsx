@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { buildWhatsAppUrl } from '@madhwa/shared';
 import { useApp } from '@/lib/context';
 import { SignOutButton, ThemeToggleButton } from '@/components/Shell';
 
@@ -118,7 +119,23 @@ export default function AboutPage() {
               </div>
             </div>
           </div>
-          <a href="mailto:admin@madhwavivaha.org" className="btn btn-primary btn-lg">
+          <a
+            href={
+              buildWhatsAppUrl(
+                '+91 88976 13936',
+                'Namaskara Ashwini, I need help regarding Madhwa Vivaha.'
+              ) || 'https://wa.me/918897613936'
+            }
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-primary btn-lg"
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 20 }} aria-hidden="true">
+              chat
+            </span>
+            <span>Message Admin on WhatsApp</span>
+          </a>
+          <a href="mailto:admin@madhwavivaha.org" className="btn btn-secondary btn-lg">
             <span className="material-symbols-outlined" style={{ fontSize: 20 }} aria-hidden="true">
               mail
             </span>
@@ -126,7 +143,7 @@ export default function AboutPage() {
           </a>
           <button
             type="button"
-            className="btn btn-secondary btn-lg"
+            className="btn btn-subtle btn-lg"
             onClick={() => {
               if (navigator.clipboard?.writeText) {
                 navigator.clipboard.writeText('admin@madhwavivaha.org').catch(() => {});

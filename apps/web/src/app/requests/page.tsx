@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { buildWhatsAppUrl } from '@madhwa/shared';
 import { apiFetch, type AdminCounts, type MyContactRequest, type ProfileDetail } from '@/lib/api';
 import { useApp } from '@/lib/context';
 import { BottomNav, SignOutButton, ThemeToggleButton } from '@/components/Shell';
@@ -115,13 +116,36 @@ export default function RequestsPage() {
                 {r.status === 'APPROVED' && r.contactPhone ? (
                   <div className="sub-box">
                     <span className="t-label-sm muted">Verified Parent Phone</span>
-                    <a
-                      href={`tel:${r.contactPhone}`}
-                      className="t-mono primary-text tabular-nums"
-                      style={{ textDecoration: 'none' }}
-                    >
-                      {r.contactPhone}
-                    </a>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <a
+                        href={`tel:${r.contactPhone}`}
+                        className="t-mono primary-text tabular-nums"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        {r.contactPhone}
+                      </a>
+                      {buildWhatsAppUrl(
+                        r.contactPhone,
+                        `Namaskara, we received your verified contact details on Madhwa Vivaha for ${r.targetProfileName} (${r.targetProfileId}) and would like to connect.`
+                      ) ? (
+                        <a
+                          href={
+                            buildWhatsAppUrl(
+                              r.contactPhone,
+                              `Namaskara, we received your verified contact details on Madhwa Vivaha for ${r.targetProfileName} (${r.targetProfileId}) and would like to connect.`
+                            )!
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-primary btn-sm"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
+                            chat
+                          </span>
+                          <span>WhatsApp</span>
+                        </a>
+                      ) : null}
+                    </div>
                     <span className="t-label-sm muted" style={{ marginTop: 4 }}>
                       Verified Address
                     </span>

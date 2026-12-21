@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { isValidIndianPhone } from '@madhwa/shared';
 import { apiFetch, type AdminCounts, type UserProfile } from '@/lib/api';
@@ -19,6 +20,7 @@ export default function LoginPage() {
   const [demoCode, setDemoCode] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [signinBlockedMsg, setSigninBlockedMsg] = useState('');
+  const [signinIsAdmin, setSigninIsAdmin] = useState(false);
 
   // Sign Up request state
   const [signupPhone, setSignupPhone] = useState('');
@@ -45,6 +47,7 @@ export default function LoginPage() {
     if (!phoneValid || busy) return;
     setBusy(true);
     setSigninBlockedMsg('');
+    setSigninIsAdmin(false);
     try {
       const res = await apiFetch<{
         ok: boolean;
@@ -62,6 +65,7 @@ export default function LoginPage() {
       const err = e as Error & { status?: number };
       if (err.status === 403) {
         setSigninBlockedMsg(err.message);
+        setSigninIsAdmin(err.message.includes('/admin/login'));
       }
       showToast(err.message || 'Failed to send SMS code.');
     } finally {
@@ -217,6 +221,7 @@ export default function LoginPage() {
                       onChange={(e) => {
                         setPhone(e.target.value);
                         setSigninBlockedMsg('');
+                        setSigninIsAdmin(false);
                       }}
                       placeholder="+91 98450 12345"
                     />
@@ -241,13 +246,19 @@ export default function LoginPage() {
                       </span>
                       <p className="t-body-md">{signinBlockedMsg}</p>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => switchToSignup(phone)}
-                    >
-                      Go to Sign Up Form
-                    </button>
+                    {signinIsAdmin ? (
+                      <Link href="/admin/login" className="btn btn-primary btn-sm">
+                        Go to Admin Sign In
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => switchToSignup(phone)}
+                      >
+                        Go to Sign Up Form
+                      </button>
+                    )}
                   </div>
                 ) : null}
 
@@ -263,13 +274,18 @@ export default function LoginPage() {
 
                 <div className="divider-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <span className="t-body-md muted">New to Madhwa Vivaha?</span>
-                  <button
-                    type="button"
-                    className="btn btn-subtle btn-sm"
-                    onClick={() => switchToSignup(phone)}
-                  >
-                    Request Sign Up
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-subtle btn-sm"
+                      onClick={() => switchToSignup(phone)}
+                    >
+                      Request Sign Up
+                    </button>
+                    <Link href="/admin/login" className="btn btn-subtle btn-sm">
+                      Admin Sign In
+                    </Link>
+                  </div>
                 </div>
               </section>
             ) : (
