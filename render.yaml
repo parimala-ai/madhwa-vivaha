@@ -1,3 +1,4 @@
+
 services:
   - type: web
     name: madhwa-vivaha-api
@@ -22,8 +23,6 @@ services:
         generateValue: true
       - key: CORS_ORIGIN
         sync: false
-      - key: STORAGE_MODE
-        value: supabase
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
