@@ -1,3 +1,4 @@
+
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AppEnv } from '../config/env.js';
 
-export const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 export interface ProcessedPhoto {
   buffer: Buffer;
@@ -33,10 +34,6 @@ export interface IStorageService {
   deletePhoto?(storageKey: string): Promise<void>;
 }
 
-/**
- * Validates raw image bytes, strips EXIF/GPS metadata, auto-orients,
- * caps dimensions at 1200px, and encodes to WebP.
- */
 export async function sanitizeAndProcessImage(rawBuffer: Buffer): Promise<ProcessedPhoto> {
   if (rawBuffer.byteLength === 0 || rawBuffer.byteLength > MAX_PHOTO_BYTES) {
     throw new Error('Photo must be between 1 byte and 5 MB.');
@@ -54,7 +51,7 @@ export async function sanitizeAndProcessImage(rawBuffer: Buffer): Promise<Proces
   }
 
   const outBuffer = await sharp(rawBuffer)
-    .rotate() // applies EXIF orientation and strips metadata by default
+    .rotate()
     .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 84 })
     .toBuffer();
@@ -72,14 +69,15 @@ export class LocalStorageService implements IStorageService {
 
   private resolveSafePath(storageKey: string): string {
     const clean = storageKey.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (clean.includes('..')) {
-      throw new Error('Invalid storage key');
-    }
+    if (clean.includes('..')) throw new Error('Invalid storage key');
+
     const full = path.resolve(this.baseDir, clean);
     const root = path.resolve(this.baseDir);
+
     if (!full.startsWith(root + path.sep) && full !== root) {
       throw new Error('Invalid storage path');
     }
+
     return full;
   }
 
@@ -88,8 +86,10 @@ export class LocalStorageService implements IStorageService {
     const fileName = `${crypto.randomUUID()}.${processed.ext}`;
     const storageKey = `${keyPrefix}/${fileName}`;
     const destPath = this.resolveSafePath(storageKey);
+
     await fs.mkdir(path.dirname(destPath), { recursive: true });
     await fs.writeFile(destPath, processed.buffer);
+
     return {
       storageKey,
       mimeType: processed.mimeType,
@@ -104,6 +104,7 @@ export class LocalStorageService implements IStorageService {
       const ext = path.extname(fullPath).toLowerCase();
       const mimeType =
         ext === '.webp' ? 'image/webp' : ext === '.png' ? 'image/png' : 'image/jpeg';
+
       return { buffer, mimeType };
     } catch {
       return null;
@@ -129,9 +130,15 @@ export class R2StorageService implements IStorageService {
   private readonly bucket: string;
 
   constructor(env: AppEnv) {
-    if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET_NAME) {
+    if (
+      !env.R2_ACCOUNT_ID ||
+      !env.R2_ACCESS_KEY_ID ||
+      !env.R2_SECRET_ACCESS_KEY ||
+      !env.R2_BUCKET_NAME
+    ) {
       throw new Error('R2 credentials and R2_BUCKET_NAME are required when STORAGE_MODE=r2');
     }
+
     this.bucket = env.R2_BUCKET_NAME;
     this.client = new S3Client({
       region: 'auto',
@@ -146,6 +153,7 @@ export class R2StorageService implements IStorageService {
   async putPhoto(rawBuffer: Buffer, keyPrefix = 'profiles'): Promise<StoredPhoto> {
     const processed = await sanitizeAndProcessImage(rawBuffer);
     const storageKey = `${keyPrefix}/${crypto.randomUUID()}.${processed.ext}`;
+
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -154,6 +162,7 @@ export class R2StorageService implements IStorageService {
         ContentType: processed.mimeType
       })
     );
+
     return {
       storageKey,
       mimeType: processed.mimeType,
@@ -293,5 +302,6 @@ export function createStorageService(env: AppEnv, localUploadsDir: string): ISto
   if (env.STORAGE_MODE === 'r2') {
     return new R2StorageService(env);
   }
+
   return new LocalStorageService(localUploadsDir);
 }
