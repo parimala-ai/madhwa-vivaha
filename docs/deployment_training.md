@@ -15,7 +15,7 @@ flowchart TB
     U["Users on Mobile / Desktop"] -->|"Opens https://...vercel.app"| V
     V -->|"Forwards /api/* calls"| R
     R -->|"Saves users, profiles, audit logs"| N["3. Neon PostgreSQL<br/>Database (vivaha.prod schema)"]
-    R -->|"Stores & signs private photos"| CF["4. Cloudflare R2<br/>Private Photo Storage"]
+    R -->|"Stores & signs private photos"| CF["4. Supabase Storage<br/>Private Photo Bucket"]
     R -->|"Sends real OTP (only when OTP_MODE=msg91)"| M["5. MSG91<br/>India SMS Service"]
 ```
 
@@ -26,7 +26,7 @@ flowchart TB
 | **Vercel** | Runs the **Frontend** (buttons, pages, forms users see on their phones) over `https://`. | `apps/web` + [vercel.json](../apps/web/vercel.json) |
 | **Render** | Runs the **Backend API** (checks login OTPs, resizes/cleans photos, enforces admin rules). | `apps/api` + [render.yaml](../render.yaml) |
 | **Neon** | Runs the **PostgreSQL Database** (stores profiles, users, contact requests, and audit logs). | `apps/api/prisma` |
-| **Cloudflare R2** | Stores **profile photos privately** so unapproved photos cannot be viewed by strangers. | Configured via `R2_*` env vars |
+| **Supabase Storage** | Stores **profile photos privately** so unapproved photos cannot be viewed by strangers. | Configured via `SUPABASE_*` env vars |
 
 ### Mini Glossary (Terms You Will See)
 - **Environment Variable (Env Var):** A secret setting stored in Vercel/Render (like a database password or API key) instead of being written inside the code.
@@ -88,19 +88,15 @@ git push origin main
 
 ---
 
-### 3.3 Create Private Photo Storage on Cloudflare R2
-1. Sign in to [dash.cloudflare.com](https://dash.cloudflare.com).
-2. In the left menu, click **R2 Object Storage** → **Create bucket**.
+### 3.3 Create Private Photo Storage on Supabase
+1. Sign in to [supabase.com](https://supabase.com) and open/create your project.
+2. In the left menu, click **Storage** → **New bucket**.
 3. Name it `madhwa-vivaha-photos`.
-4. **Leave Public Access OFF.** *(Why? Profiles waiting for admin approval must keep their photos private. Our API generates temporary 15-minute signed links only for authorized viewers.)*
-5. Go back to **R2** overview → **Manage R2 API Tokens** → **Create API Token**:
-   - **Permissions:** **Object Read & Write**
-   - **Specify bucket:** `madhwa-vivaha-photos`
-6. Save these 4 values from the confirmation screen (you only see the secret once!):
-   - `R2_ACCOUNT_ID` (also visible in the R2 overview sidebar as "Account ID")
-   - `R2_ACCESS_KEY_ID`
-   - `R2_SECRET_ACCESS_KEY`
-   - `R2_BUCKET_NAME` = `madhwa-vivaha-photos`
+4. **Leave Public bucket OFF.** *(Why? Profiles waiting for admin approval must keep their photos private. Our API generates temporary 15-minute signed links only for authorized viewers.)*
+5. Go to **Project Settings** → **API** and save:
+   - `SUPABASE_URL` (Project URL, e.g. `https://<project-ref>.supabase.co`)
+   - `SUPABASE_SERVICE_ROLE_KEY` (`service_role` secret key — never expose this in Vercel/frontend!)
+   - `SUPABASE_BUCKET_NAME` = `madhwa-vivaha-photos`
    - `ADMIN_PASSWORD` = *(choose a strong password, `8+` characters, used at `/admin/login`)*
 
 ---
@@ -113,10 +109,8 @@ git push origin main
 4. Render will ask you to fill in the secret Environment Variables:
    - `DATABASE_URL` = *(paste your full Neon URL ending with `&schema=vivaha.prod`)*
    - `CORS_ORIGIN` = `*` *(temporary! You will replace `*` with your Vercel URL in Step 3.6)*
-   - `R2_ACCOUNT_ID` = *(from Step 3.3)*
-   - `R2_ACCESS_KEY_ID` = *(from Step 3.3)*
-   - `R2_SECRET_ACCESS_KEY` = *(from Step 3.3)*
-   - `R2_BUCKET_NAME` = `madhwa-vivaha-photos`
+   - `SUPABASE_URL` = *(from Step 3.3)*
+   - `SUPABASE_SERVICE_ROLE_KEY` = *(from Step 3.3)*
    - `ADMIN_PASSWORD` = *(choose a strong password, `8+` characters, used at `/admin/login`)*
 5. Click **Apply** and wait 3–5 minutes for status **Live**.
 6. Copy your new Render URL (for example: `https://madhwa-vivaha-api.onrender.com`).
@@ -132,11 +126,11 @@ From your PC in PowerShell (at repo root):
 
 ```powershell
 $env:DATABASE_URL="postgresql://...your-neon-url...?sslmode=require&schema=vivaha.prod"
-$env:STORAGE_MODE="r2"
-$env:R2_ACCOUNT_ID="your-r2-account-id"
-$env:R2_ACCESS_KEY_ID="your-r2-access-key"
-$env:R2_SECRET_ACCESS_KEY="your-r2-secret-key"
-$env:R2_BUCKET_NAME="madhwa-vivaha-photos"
+$env:STORAGE_MODE="supabase"
+$env:SUPABASE_URL="https://your-project-ref.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY="your-service-role-key"
+$env:SUPABASE_BUCKET_NAME="madhwa-vivaha-photos"
+$env:ADMIN_PASSWORD="YourChosenAdminPassword"
 
 npx.cmd --workspace=@madhwa/api prisma migrate deploy
 npm.cmd --workspace=@madhwa/api run prisma:seed
@@ -203,7 +197,7 @@ Run these checks on your mobile phone after every deployment before telling stak
 | :--- | :--- | :--- |
 | **`/api/health` on Vercel gives `404` or `502`, or Login says "Request failed"** | `API_INTERNAL_URL` in Vercel is missing, has a trailing `/`, or was changed without redeploying; OR Render Free is waking up. | 1. Open Render `/api/health` directly to wake it up.<br>2. In Vercel → **Settings → Environment Variables**, verify `API_INTERNAL_URL=https://madhwa-vivaha-api.onrender.com` (no trailing slash).<br>3. Go to Vercel → **Deployments → ... → Redeploy**. |
 | **Browser Console shows CORS error** | `CORS_ORIGIN` on Render doesn't match the exact `https://` Vercel domain. | In Render → **Environment**, set `CORS_ORIGIN` to exact Vercel URL (e.g., `https://madhwa-vivaha.vercel.app`, no trailing `/`). Wait ~2 min for Render restart. |
-| **Profile cards load, but photos are broken (`403` or `404`)** | `STORAGE_MODE` is not `r2`, `R2_*` keys are wrong, or seed script wasn't run with `STORAGE_MODE="r2"`. | Check Render env vars (`STORAGE_MODE=r2`, `R2_*`). Re-verify R2 API token has **Object Read & Write** on `madhwa-vivaha-photos`. |
+| **Profile cards load, but photos are broken (`403` or `404`)** | `STORAGE_MODE` is not `supabase`, `SUPABASE_*` keys are wrong, or seed script wasn't run with `STORAGE_MODE="supabase"`. | Check Render env vars (`STORAGE_MODE=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET_NAME=madhwa-vivaha-photos`). Re-verify `service_role` key and private bucket name. |
 | **Render logs say `relation "User" does not exist` or tables went into `public`** | `DATABASE_URL` is missing `&schema=vivaha.prod`. | Update `DATABASE_URL` in Render to end with `&schema=vivaha.prod`, then trigger **Manual Deploy** on Render. |
 | **Vercel build fails with `Cannot find module '@madhwa/shared'`** | Root Directory in Vercel was left as `.` instead of `apps/web`, so `vercel.json` was skipped. | In Vercel → **Settings → General → Root Directory**, set to `apps/web` and Redeploy. |
 | **Phone browser shows old broken error after a fix** | Mobile browser cached an older error response or Service Worker state. | Do a hard refresh / close the tab and reopen in a fresh tab. |

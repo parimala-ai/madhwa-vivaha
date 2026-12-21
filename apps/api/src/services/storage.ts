@@ -180,7 +180,116 @@ export class R2StorageService implements IStorageService {
   }
 }
 
+export class SupabaseStorageService implements IStorageService {
+  private readonly baseUrl: string;
+  private readonly serviceRoleKey: string;
+  private readonly bucket: string;
+  private readonly signedCache = new Map<string, { url: string; expiresAtMs: number }>();
+
+  constructor(env: AppEnv) {
+    if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.SUPABASE_BUCKET_NAME) {
+      throw new Error(
+        'SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_BUCKET_NAME are required when STORAGE_MODE=supabase'
+      );
+    }
+    this.baseUrl = env.SUPABASE_URL.replace(/\/+$/, '');
+    this.serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY;
+    this.bucket = env.SUPABASE_BUCKET_NAME;
+  }
+
+  private encodeKeyPath(storageKey: string): string {
+    return storageKey
+      .replace(/^\/+/, '')
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+  }
+
+  private authHeaders(contentType?: string): Record<string, string> {
+    return {
+      apikey: this.serviceRoleKey,
+      Authorization: `Bearer ${this.serviceRoleKey}`,
+      ...(contentType ? { 'Content-Type': contentType } : {})
+    };
+  }
+
+  async putPhoto(rawBuffer: Buffer, keyPrefix = 'profiles'): Promise<StoredPhoto> {
+    const processed = await sanitizeAndProcessImage(rawBuffer);
+    const storageKey = `${keyPrefix}/${crypto.randomUUID()}.${processed.ext}`;
+    const url = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${this.encodeKeyPath(storageKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(processed.mimeType),
+        'x-upsert': 'true'
+      },
+      body: new Uint8Array(processed.buffer)
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Supabase photo upload failed (${res.status}): ${errText}`);
+    }
+    return {
+      storageKey,
+      mimeType: processed.mimeType,
+      sizeBytes: processed.sizeBytes
+    };
+  }
+
+  async getPhotoStream(_storageKey: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
+    return null;
+  }
+
+  async getSignedPhotoUrl(storageKey: string): Promise<string | null> {
+    const cached = this.signedCache.get(storageKey);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.url;
+    }
+
+    const url = `${this.baseUrl}/storage/v1/object/sign/${encodeURIComponent(this.bucket)}/${this.encodeKeyPath(storageKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: this.authHeaders('application/json'),
+      body: JSON.stringify({ expiresIn: 900 })
+    }).catch(() => null);
+
+    if (!res || !res.ok) {
+      return null;
+    }
+
+    const data = (await res.json().catch(() => null)) as { signedURL?: string } | null;
+    const rawSigned = data?.signedURL;
+    if (!rawSigned) return null;
+
+    const fullUrl =
+      rawSigned.startsWith('http://') || rawSigned.startsWith('https://')
+        ? rawSigned
+        : rawSigned.startsWith('/storage/v1/')
+          ? `${this.baseUrl}${rawSigned}`
+          : `${this.baseUrl}/storage/v1${rawSigned.startsWith('/') ? rawSigned : `/${rawSigned}`}`;
+
+    this.signedCache.set(storageKey, {
+      url: fullUrl,
+      expiresAtMs: Date.now() + 10 * 60 * 1000
+    });
+    return fullUrl;
+  }
+
+  async deletePhoto(storageKey: string): Promise<void> {
+    this.signedCache.delete(storageKey);
+    const url = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}`;
+    await fetch(url, {
+      method: 'DELETE',
+      headers: this.authHeaders('application/json'),
+      body: JSON.stringify({ prefixes: [storageKey] })
+    }).catch(() => {});
+  }
+}
+
 export function createStorageService(env: AppEnv, localUploadsDir: string): IStorageService {
+  if (env.STORAGE_MODE === 'supabase') {
+    return new SupabaseStorageService(env);
+  }
   if (env.STORAGE_MODE === 'r2') {
     return new R2StorageService(env);
   }

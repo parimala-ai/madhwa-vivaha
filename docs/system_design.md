@@ -15,7 +15,7 @@ flowchart LR
     W -.->|"Imports Zod schemas & constants"| S["@madhwa/shared"]
     A -.->|"Imports Zod schemas & helpers"| S
     A -->|"Prisma ORM (TLS)"| DB["Neon: PostgreSQL 17"]
-    A -->|"S3 PutObject / GetObject Presign"| R2["Cloudflare R2 Private Bucket"]
+    A -->|"REST PutObject / Signed URL (15m)"| SB["Supabase Storage Private Bucket"]
     A -->|"HTTPS POST (OTP_MODE=msg91)"| M["MSG91 SMS Gateway"]
 ```
 
@@ -171,7 +171,7 @@ Recommended cloud deployment (Option 1, documented in [DEPLOYMENT.md](../DEPLOYM
 - **Backend (`apps/api`) on Render:** Defined via [render.yaml](../render.yaml) (Node runtime) or [Dockerfile](../apps/api/Dockerfile), running `npx prisma migrate deploy` on boot and exposing `/api/health`.
 - **Database on Neon PostgreSQL:** Managed Postgres 17 via TLS `DATABASE_URL` targeting the `vivaha.prod` schema (`&schema=vivaha.prod`).
 - **Environment Schema Isolation:** Avoids `public` across all environments (`vivaha.dev` for local development, `vivaha.test` for Vitest integration tests, and `vivaha.prod` for production).
-- **Object Storage on Cloudflare R2:** Private S3-compatible bucket (`STORAGE_MODE=r2`).
+- **Object Storage on Supabase Storage (or R2):** Private bucket (`STORAGE_MODE=supabase` using `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`, or `STORAGE_MODE=r2`).
 
 ### Local Mobile Quick-Tunnel Option (Option 4)
 For rapid device testing before cloud provisioning, [scripts/mobile-tunnel.ps1](../scripts/mobile-tunnel.ps1) opens a Cloudflare Quick Tunnel (`https://*.trycloudflare.com` → `http://127.0.0.1:3000`). Because Next.js handles `/api/*` rewrites internally to `http://127.0.0.1:4000`, mobile clients talk to a single HTTPS origin with no cross-origin cookie failures, while `apps/api` stays connected to the local `vivaha.dev` schema.
@@ -185,8 +185,9 @@ For rapid device testing before cloud provisioning, [scripts/mobile-tunnel.ps1](
 | `TEST_DATABASE_URL` | Optional | Test PostgreSQL connection string used by `tests/api.test.ts` (`?schema=vivaha.test`). |
 | `SESSION_SECRET` | Min 16 chars | HMAC signing secret for `Session` token hashes and `OtpChallenge` code hashes. |
 | `OTP_MODE` | `demo` | `demo` returns `demoCode` in API payload (fixed `482910` for 3 seeded demo numbers); `msg91` triggers live SMS via `MSG91_*`. |
-| `STORAGE_MODE` | `local` | `local` saves WebPs to `apps/api/uploads`; `r2` uploads to Cloudflare R2 and returns 15-minute presigned GET URLs. |
+| `STORAGE_MODE` | `local` | `local` saves WebPs to `apps/api/uploads`; `supabase` uses private Supabase Storage with cached 15-minute signed URLs; `r2` uses Cloudflare R2 S3 presigned URLs. |
 | `CORS_ORIGIN` | `http://127.0.0.1:3000,http://localhost:3000` | Comma-separated allowed browser origins. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET_NAME` | Required if `STORAGE_MODE=supabase` | Supabase project URL, `service_role` secret key, and private bucket name (`madhwa-vivaha-photos`). |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | Required if `STORAGE_MODE=r2` | Cloudflare R2 S3 API credentials and private bucket name. |
 | `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | Required if `OTP_MODE=msg91` | MSG91 v5 OTP credentials and DLT-approved template ID. |
 | `ADMIN_PASSWORD` | Optional (`8+` chars) | Initial bootstrap password for `ADMIN` `/admin/login` (hashed via `scrypt` on seed/first login; ignored once DB `passwordHash` is set). |

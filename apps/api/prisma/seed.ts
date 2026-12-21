@@ -10,6 +10,15 @@ const prisma = new PrismaClient();
 
 async function main() {
   const env = loadEnv();
+  const dbSchema = (() => {
+    try {
+      return new URL(env.DATABASE_URL).searchParams.get('schema') || 'public';
+    } catch {
+      return 'unknown';
+    }
+  })();
+  console.log(`Seeding schema="${dbSchema}" with STORAGE_MODE="${env.STORAGE_MODE}"...`);
+
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
   const storage = createStorageService(env, uploadsDir);
 
@@ -109,9 +118,37 @@ async function main() {
 
   const profileIdMap = new Map<string, string>();
   for (const p of seed.profiles) {
-    const existing = await prisma.profile.findUnique({ where: { displayCode: p.id } });
+    const existing = await prisma.profile.findUnique({
+      where: { displayCode: p.id },
+      include: { photos: { orderBy: { sortOrder: 'asc' } } }
+    });
     if (existing) {
       profileIdMap.set(p.id, existing.id);
+      const firstKey = existing.photos[0]?.storageKey;
+      let hasAccessiblePhotos = existing.photos.length >= 2 && Boolean(firstKey);
+      if (hasAccessiblePhotos && firstKey) {
+        if (env.STORAGE_MODE === 'local') {
+          hasAccessiblePhotos = Boolean(await storage.getPhotoStream(firstKey));
+        } else if (env.STORAGE_MODE === 'supabase') {
+          hasAccessiblePhotos = Boolean(await storage.getSignedPhotoUrl(firstKey));
+        }
+      }
+      if (!hasAccessiblePhotos || process.env.FORCE_RESEED_PHOTOS === 'true') {
+        const storedPhotos = await Promise.all(p.photos.map((src) => ensureSeedPhoto(src)));
+        await prisma.$transaction([
+          prisma.profilePhoto.deleteMany({ where: { profileId: existing.id } }),
+          prisma.profilePhoto.createMany({
+            data: storedPhotos.map((sp, idx) => ({
+              profileId: existing.id,
+              storageKey: sp.storageKey,
+              sortOrder: idx,
+              mimeType: sp.mimeType,
+              sizeBytes: sp.sizeBytes
+            }))
+          })
+        ]);
+        console.log(`Uploaded & refreshed ${storedPhotos.length} seed photos for ${p.id}`);
+      }
       continue;
     }
 

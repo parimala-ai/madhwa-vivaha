@@ -92,7 +92,7 @@ Backend developers own the Fastify server, authentication/OTP providers, `sharp`
    - `PORT=4000` / `HOST=0.0.0.0`
    - `SESSION_SECRET` — at least 16+ chars (use a 32+ char random secret in production)
    - `OTP_MODE="demo"` — returns `demoCode` in `/api/auth/send-otp` for testing; set `"msg91"` + `MSG91_AUTH_KEY` + `MSG91_TEMPLATE_ID` for India DLT SMS
-   - `STORAGE_MODE="local"` — stores sanitized WebP photos in `apps/api/uploads/`; set `"r2"` + `R2_*` vars for Cloudflare R2 private buckets
+   - `STORAGE_MODE="local"` — stores sanitized WebP photos in `apps/api/uploads/`; set `"supabase"` + `SUPABASE_*` vars (or `"r2"` + `R2_*` vars) for private cloud photo buckets
    - `CORS_ORIGIN` — comma-separated allowed frontend origins
    - `ADMIN_PASSWORD` — strong bootstrap password (`8+` chars) for `/admin/login` (`scrypt`-hashed into `User.passwordHash` on seed/first login)
 3. **Start the Backend API in watch mode:**
@@ -188,7 +188,7 @@ Ensure `.env` and `.env.local` files are never committed (`git status` should ne
 
 ## 9. Cloud Deployment
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for the concise deployment guide (**Vercel + Render + Neon + Cloudflare R2** with [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json)), or hand over [docs/deployment_training.md](docs/deployment_training.md) to new trainees (zero prior deployment experience assumed).
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the concise deployment guide (**Vercel + Render + Neon + Supabase Storage** with [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json)), or hand over [docs/deployment_training.md](docs/deployment_training.md) to new trainees (zero prior deployment experience assumed).
 
 ---
 

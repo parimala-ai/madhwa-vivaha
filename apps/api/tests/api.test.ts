@@ -4,9 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { PrismaClient } from '@prisma/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildWhatsAppUrl } from '@madhwa/shared';
 import { buildApp } from '../src/app.js';
+import { SupabaseStorageService } from '../src/services/storage.js';
 import type { AppEnv } from '../src/config/env.js';
 
 const testDbUrl =
@@ -718,5 +719,56 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
       payload: { phone: '+91 88976 13936', password: 'RotatedAdmin@2026' }
     });
     expect(lockedGood.statusCode).toBe(429);
+  });
+
+  it('uploads, signs (with cache), and deletes WebP photos on Supabase Storage', async () => {
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/storage/v1/object/sign/')) {
+        return new Response(
+          JSON.stringify({ signedURL: '/object/sign/madhwa-vivaha-photos/uploads/p1.webp?token=abc' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (init?.method === 'POST') {
+        return new Response(JSON.stringify({ Key: 'madhwa-vivaha-photos/uploads/p1.webp' }), {
+          status: 200
+        });
+      }
+      if (init?.method === 'DELETE') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const sb = new SupabaseStorageService({
+        ...testEnv,
+        STORAGE_MODE: 'supabase',
+        SUPABASE_URL: 'https://projref.supabase.co/',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+        SUPABASE_BUCKET_NAME: 'madhwa-vivaha-photos'
+      });
+
+      const png = await makeSamplePngBuffer();
+      const stored = await sb.putPhoto(png, 'uploads/u1');
+      expect(stored.mimeType).toBe('image/webp');
+      expect(stored.storageKey.startsWith('uploads/u1/')).toBe(true);
+
+      const signed1 = await sb.getSignedPhotoUrl(stored.storageKey);
+      const signed2 = await sb.getSignedPhotoUrl(stored.storageKey);
+      expect(signed1).toBe(
+        'https://projref.supabase.co/storage/v1/object/sign/madhwa-vivaha-photos/uploads/p1.webp?token=abc'
+      );
+      expect(signed2).toBe(signed1);
+      // 1 POST upload + 1 POST sign (2nd sign served from cache)
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      await sb.deletePhoto(stored.storageKey);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

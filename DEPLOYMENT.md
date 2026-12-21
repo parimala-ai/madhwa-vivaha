@@ -1,7 +1,7 @@
 # Madhwa Vivaha — Deployment Guide
 
 This guide covers:
-- **Option 1 (24/7 Cloud Beta):** **Vercel + Render + Neon PostgreSQL (`vivaha.prod`) + Cloudflare R2** using [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).
+- **Option 1 (24/7 Cloud Beta):** **Vercel + Render + Neon PostgreSQL (`vivaha.prod`) + Supabase Storage** using [render.yaml](render.yaml) and [apps/web/vercel.json](apps/web/vercel.json).
 - **Option 4 (Instant Mobile Testing from Your PC):** Temporary HTTPS URL via Cloudflare Quick Tunnel ([scripts/mobile-tunnel.ps1](scripts/mobile-tunnel.ps1)) — jump to [Option 4](#option-4-instant-mobile-quick-tunnel-local-pc).
 - **New to deployments?** See the step-by-step trainee handbook at [docs/deployment_training.md](docs/deployment_training.md) (no prior experience required).
 
@@ -15,15 +15,16 @@ This guide covers:
 
 ---
 
-## Step 2: Create Private Photo Bucket on Cloudflare R2 (Free Tier)
+## Step 2: Create Private Photo Bucket on Supabase Storage (Free Tier)
 
-1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com) → **R2 Object Storage** → **Create bucket** named `madhwa-vivaha-photos` (leave public access **OFF** — the API issues short-lived signed URLs only for approved profiles).
-2. Go to **R2** → **Manage R2 API Tokens** → **Create API token** with **Object Read & Write** permission for `madhwa-vivaha-photos`.
-3. Save:
-   - `R2_ACCOUNT_ID` (shown in R2 dashboard URL/overview)
-   - `R2_ACCESS_KEY_ID`
-   - `R2_SECRET_ACCESS_KEY`
-   - `R2_BUCKET_NAME` = `madhwa-vivaha-photos`
+1. Sign up at [supabase.com](https://supabase.com) and create/open your project.
+2. Go to **Storage** → **New bucket** named `madhwa-vivaha-photos` and leave **Public bucket OFF** (private bucket — the API issues short-lived 15-minute signed URLs only for authorized viewers).
+3. Go to **Project Settings** → **API** and copy:
+   - `SUPABASE_URL` (Project URL, e.g. `https://<project-ref>.supabase.co`)
+   - `SUPABASE_SERVICE_ROLE_KEY` (`service_role` secret key — never expose this in frontend/Vercel)
+   - `SUPABASE_BUCKET_NAME` = `madhwa-vivaha-photos`
+
+*(Note: Cloudflare R2 via `STORAGE_MODE=r2` is also supported if you ever switch back.)*
 
 ---
 
@@ -35,7 +36,7 @@ This guide covers:
 3. Fill in the prompted environment variables:
    - `DATABASE_URL`: Your Neon connection string ending with `&schema=vivaha.prod`
    - `CORS_ORIGIN`: Temporarily `*` (once Vercel deploys in Step 5, update this to `https://<your-vercel-app>.vercel.app`)
-   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
+   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (and `SUPABASE_BUCKET_NAME` = `madhwa-vivaha-photos`)
    - `ADMIN_PASSWORD`: A strong password (`8+` chars) for Admin Sign In at `/admin/login` (SMS OTP is disabled for `ADMIN` accounts)
 4. Wait for the Render service to go **Live**, and copy its URL (e.g. `https://madhwa-vivaha-api.onrender.com`).
 5. Verify health in browser: `https://madhwa-vivaha-api.onrender.com/api/health` → `{"ok":true,"service":"madhwa-vivaha-api","otpMode":"demo"}`.
@@ -44,18 +45,18 @@ This guide covers:
 
 ---
 
-## Step 4: Run One-Time Production Seed (Sample Profiles & R2 Photos)
+## Step 4: Run One-Time Production Seed (Sample Profiles & Supabase Photos)
 
-From your local terminal (pointing at the Neon DB and Cloudflare R2 bucket), run the seed script once (reads `apps/api/prisma/seed-data/`) so testers immediately see the 4 verified profiles + 2 pending admin queue profiles + demo accounts:
+From your local terminal (pointing at the Neon DB and Supabase Storage bucket), run the seed script once (reads `apps/api/prisma/seed-data/`) so testers immediately see the 4 verified profiles + 2 pending admin queue profiles + demo accounts + Ashwini's admin password hash:
 
 ```powershell
 # Windows PowerShell
 $env:DATABASE_URL="postgresql://...your-neon-url...?sslmode=require&schema=vivaha.prod"
-$env:STORAGE_MODE="r2"
-$env:R2_ACCOUNT_ID="your-r2-account-id"
-$env:R2_ACCESS_KEY_ID="your-r2-access-key"
-$env:R2_SECRET_ACCESS_KEY="your-r2-secret"
-$env:R2_BUCKET_NAME="madhwa-vivaha-photos"
+$env:STORAGE_MODE="supabase"
+$env:SUPABASE_URL="https://your-project-ref.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY="your-service-role-key"
+$env:SUPABASE_BUCKET_NAME="madhwa-vivaha-photos"
+$env:ADMIN_PASSWORD="YourStrongAdminPassword"
 
 npx.cmd --workspace=@madhwa/api prisma migrate deploy
 npm.cmd --workspace=@madhwa/api run prisma:seed
