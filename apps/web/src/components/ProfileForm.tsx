@@ -13,16 +13,25 @@ interface UploadedItem {
   url: string;
 }
 
-interface ProfileFormProps {
-  mode: 'create' | 'edit';
-  initialProfile?: ProfileDetail;
+interface InviteInfo {
+  inviteeName: string;
+  note?: string;
+  remainingUses: number;
 }
 
-export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
+interface ProfileFormProps {
+  mode: 'create' | 'edit' | 'invite';
+  initialProfile?: ProfileDetail;
+  inviteToken?: string;
+  inviteInfo?: InviteInfo;
+}
+
+export function ProfileForm({ mode, initialProfile, inviteToken, inviteInfo }: ProfileFormProps) {
   const router = useRouter();
   const { user, authLoading, setAdminCounts, showToast } = useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isEdit = mode === 'edit' && Boolean(initialProfile);
+  const isInvite = mode === 'invite' && Boolean(inviteToken);
 
   const [photos, setPhotos] = useState<UploadedItem[]>(() =>
     initialProfile?.photoItems?.length
@@ -32,6 +41,12 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedProfile, setSubmittedProfile] = useState<ProfileDetail | null>(null);
+  const [inviteSubmitted, setInviteSubmitted] = useState<{
+    profileCode: string;
+    fullName: string;
+    remainingUses: number;
+    message: string;
+  } | null>(null);
 
   const [fullName, setFullName] = useState(initialProfile?.fullName ?? '');
   const [gender, setGender] = useState<'BRIDE' | 'GROOM'>(initialProfile?.gender ?? 'BRIDE');
@@ -61,22 +76,26 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
   );
 
   useEffect(() => {
+    if (isInvite) return;
     if (!authLoading && !user) {
       router.replace('/login');
     }
-  }, [authLoading, user, router]);
+  }, [isInvite, authLoading, user, router]);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
     setUploading(true);
     try {
+      const uploadPath = isInvite
+        ? `/api/invites/${encodeURIComponent(inviteToken!)}/uploads`
+        : '/api/uploads';
       const next: UploadedItem[] = [];
       for (const file of files) {
         if (photos.length + next.length >= 4) break;
         const fd = new FormData();
         fd.append('file', file);
-        const res = await apiFetch<{ storageKey: string; url: string }>('/api/uploads', {
+        const res = await apiFetch<{ storageKey: string; url: string }>(uploadPath, {
           method: 'POST',
           body: fd
         });
@@ -133,6 +152,21 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
         photoKeys: photos.map((p) => p.storageKey)
       };
 
+      if (isInvite && inviteToken) {
+        const res = await apiFetch<{
+          profileCode: string;
+          fullName: string;
+          remainingUses: number;
+          message: string;
+        }>(`/api/invites/${encodeURIComponent(inviteToken)}/submit`, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        setInviteSubmitted(res);
+        window.scrollTo(0, 0);
+        return;
+      }
+
       if (isEdit && initialProfile) {
         const res = await apiFetch<{ profile: ProfileDetail; adminCounts: AdminCounts }>(
           `/api/profiles/${encodeURIComponent(initialProfile.id)}`,
@@ -166,6 +200,59 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (inviteSubmitted) {
+    return (
+      <div className="app-shell">
+        <header className="top-header">
+          <div className="header-left">
+            <span className="material-symbols-outlined primary-text" style={{ fontSize: 22 }} aria-hidden="true">
+              temple_hindu
+            </span>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <h1 className="t-title-lg">Profile Submitted</h1>
+              <span className="t-label-md muted">{inviteSubmitted.profileCode}</span>
+            </div>
+          </div>
+          <ThemeToggleButton />
+        </header>
+        <main className="main-content">
+          <div
+            className="alert-banner alert-success"
+            style={{ padding: 20, borderRadius: 20, flexDirection: 'column', gap: 12 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="material-symbols-outlined" style={{ fontSize: 26 }} aria-hidden="true">
+                task_alt
+              </span>
+              <h2 className="t-title-lg">Thank You, {inviteInfo?.inviteeName}!</h2>
+            </div>
+            <p className="t-body-lg">{inviteSubmitted.message}</p>
+            <p className="t-body-md muted">
+              Your details remain private and will only be reviewed by Community Admin (Ashwini) before our launch.
+            </p>
+            {inviteSubmitted.remainingUses > 0 ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={() => {
+                  setInviteSubmitted(null);
+                  setPhotos([]);
+                  setFullName('');
+                  setAge('');
+                  setBio('');
+                  setContactPhone('');
+                  setResidentialAddress('');
+                }}
+              >
+                Add Another Profile ({inviteSubmitted.remainingUses} left)
+              </button>
+            ) : null}
+          </div>
+        </main>
+      </div>
+    );
   }
 
   if (submittedProfile) {
@@ -230,23 +317,33 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
     <div className="app-shell">
       <header className="top-header">
         <div className="header-left">
-          <Link href={backHref} className="btn-icon" aria-label="Back">
-            <span className="material-symbols-outlined" style={{ fontSize: 22 }} aria-hidden="true">
-              arrow_back
+          {!isInvite ? (
+            <Link href={backHref} className="btn-icon" aria-label="Back">
+              <span className="material-symbols-outlined" style={{ fontSize: 22 }} aria-hidden="true">
+                arrow_back
+              </span>
+            </Link>
+          ) : (
+            <span className="material-symbols-outlined primary-text" style={{ fontSize: 22 }} aria-hidden="true">
+              temple_hindu
             </span>
-          </Link>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <h1 className="t-title-lg">{isEdit ? 'Edit Profile' : 'Add New Profile'}</h1>
+            <h1 className="t-title-lg">
+              {isEdit ? 'Edit Profile' : isInvite ? 'Madhwa Vivaha Invite' : 'Add New Profile'}
+            </h1>
             <span className="t-label-md muted">
               {isEdit && initialProfile
                 ? `${initialProfile.id} • Remove or upload photos anytime`
-                : 'Reviewed by admin before publishing'}
+                : isInvite && inviteInfo
+                  ? `Personal link for ${inviteInfo.inviteeName}`
+                  : 'Reviewed by admin before publishing'}
             </span>
           </div>
         </div>
         <div className="header-actions">
           <ThemeToggleButton />
-          <SignOutButton />
+          {!isInvite ? <SignOutButton /> : null}
         </div>
       </header>
 
@@ -260,7 +357,9 @@ export function ProfileForm({ mode, initialProfile }: ProfileFormProps) {
               ? user?.role === 'ADMIN'
                 ? 'Admin edit mode: changes are saved immediately while preserving current verification status.'
                 : 'For community safety, saving edits moves this profile to Pending Admin Approval until reviewed.'
-              : 'New profiles require community admin approval. Phone numbers and addresses stay hidden until an admin approves a contact request.'}
+              : isInvite && inviteInfo
+                ? `Namaskara ${inviteInfo.inviteeName}! Community Admin (Ashwini) invited you to submit a profile for the Madhwa Vivaha pilot.${inviteInfo.note ? ` Note: ${inviteInfo.note}` : ''} Phone and address stay hidden until admin approves contact requests.`
+                : 'New profiles require community admin approval. Phone numbers and addresses stay hidden until an admin approves a contact request.'}
           </p>
         </div>
 

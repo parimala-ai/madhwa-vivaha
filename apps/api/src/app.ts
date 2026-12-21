@@ -12,6 +12,7 @@ import {
   changeAdminPasswordSchema,
   contactDecisionSchema,
   createContactRequestSchema,
+  createInviteSchema,
   createProfileSchema,
   createReportSchema,
   formatIndianPhoneDisplay,
@@ -514,28 +515,49 @@ export async function buildApp(opts: BuildAppOptions) {
   });
 
   // --- PHOTO UPLOADS & PRIVATE PHOTO SERVING ---
-  app.post('/api/uploads', { preHandler: requireAuth }, async (req, reply) => {
-    const user = req.currentUser!;
-    let rawBuffer: Buffer | null = null;
-
+  async function extractUploadBuffer(
+    req: FastifyRequest
+  ): Promise<{ ok: true; buffer: Buffer } | { ok: false; error: string }> {
     if (req.isMultipart()) {
       const file = await req.file();
       if (!file) {
-        return reply.code(400).send({ error: 'No image file provided.' });
+        return { ok: false, error: 'No image file provided.' };
       }
-      rawBuffer = await file.toBuffer();
-    } else {
-      const body = req.body as { dataUrl?: string } | null;
-      const dataUrl = body?.dataUrl || '';
-      const match = /^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/.exec(dataUrl);
-      if (!match) {
-        return reply.code(400).send({ error: 'Only JPEG, PNG, or WebP images are supported.' });
-      }
-      rawBuffer = Buffer.from(match[2], 'base64');
+      return { ok: true, buffer: await file.toBuffer() };
+    }
+    const body = req.body as { dataUrl?: string } | null;
+    const dataUrl = body?.dataUrl || '';
+    const match = /^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/.exec(dataUrl);
+    if (!match) {
+      return { ok: false, error: 'Only JPEG, PNG, or WebP images are supported.' };
+    }
+    return { ok: true, buffer: Buffer.from(match[2], 'base64') };
+  }
+
+  async function sendStoredPhoto(decodedKey: string, reply: FastifyReply) {
+    const signed = await storage.getSignedPhotoUrl(decodedKey);
+    if (signed) {
+      return reply.redirect(signed);
+    }
+    const file = await storage.getPhotoStream(decodedKey);
+    if (!file) {
+      return reply.code(404).send({ error: 'Photo not found.' });
+    }
+    return reply
+      .header('Cache-Control', 'private, max-age=300')
+      .type(file.mimeType)
+      .send(file.buffer);
+  }
+
+  app.post('/api/uploads', { preHandler: requireAuth }, async (req, reply) => {
+    const user = req.currentUser!;
+    const extracted = await extractUploadBuffer(req);
+    if (!extracted.ok) {
+      return reply.code(400).send({ error: extracted.error });
     }
 
     try {
-      const stored = await storage.putPhoto(rawBuffer, `uploads/${user.id}`);
+      const stored = await storage.putPhoto(extracted.buffer, `uploads/${user.id}`);
       await writeAuditLog(prisma, {
         user,
         action: 'PHOTO_UPLOADED',
@@ -583,19 +605,7 @@ export async function buildApp(opts: BuildAppOptions) {
       }
     }
 
-    const signed = await storage.getSignedPhotoUrl(decodedKey);
-    if (signed) {
-      return reply.redirect(signed);
-    }
-
-    const file = await storage.getPhotoStream(decodedKey);
-    if (!file) {
-      return reply.code(404).send({ error: 'Photo not found.' });
-    }
-    return reply
-      .header('Cache-Control', 'private, max-age=300')
-      .type(file.mimeType)
-      .send(file.buffer);
+    return sendStoredPhoto(decodedKey, reply);
   });
 
   // --- PROFILES ---
@@ -765,7 +775,8 @@ export async function buildApp(opts: BuildAppOptions) {
     photoKeys: string[],
     userRole: string,
     userId: string,
-    allowedExistingKeys?: Set<string>
+    allowedExistingKeys?: Set<string>,
+    allowedPrefix?: string
   ): Promise<
     | { ok: true; photos: { storageKey: string; mimeType: string; sizeBytes: number }[] }
     | { ok: false; status: number; error: string }
@@ -778,8 +789,8 @@ export async function buildApp(opts: BuildAppOptions) {
       const allowedOwner =
         userRole === 'ADMIN' ||
         Boolean(allowedExistingKeys?.has(key)) ||
-        key.startsWith(`uploads/${userId}/`) ||
-        key.startsWith('seed/');
+        (allowedPrefix ? key.startsWith(allowedPrefix) : false) ||
+        (userId ? key.startsWith(`uploads/${userId}/`) || key.startsWith('seed/') : false);
       if (!allowedOwner) {
         return { ok: false, status: 403, error: 'Invalid photo ownership.' };
       }
@@ -827,6 +838,19 @@ export async function buildApp(opts: BuildAppOptions) {
     };
   }
 
+  async function nextProfileDisplayCode() {
+    const existingCodes = await prisma.profile.findMany({ select: { displayCode: true } });
+    let maxNum = 1047;
+    for (const row of existingCodes) {
+      const m = /^MV-(\d+)$/.exec(row.displayCode);
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    return `MV-${maxNum + 1}`;
+  }
+
   app.post('/api/profiles', { preHandler: requireAuth }, async (req, reply) => {
     const user = req.currentUser!;
     const parsed = createProfileSchema.safeParse(req.body);
@@ -840,17 +864,7 @@ export async function buildApp(opts: BuildAppOptions) {
       return reply.code(photoCheck.status).send({ error: photoCheck.error });
     }
     const verifiedPhotos = photoCheck.photos;
-
-    const existingCodes = await prisma.profile.findMany({ select: { displayCode: true } });
-    let maxNum = 1047;
-    for (const row of existingCodes) {
-      const m = /^MV-(\d+)$/.exec(row.displayCode);
-      if (m) {
-        const n = Number(m[1]);
-        if (n > maxNum) maxNum = n;
-      }
-    }
-    const displayCode = `MV-${maxNum + 1}`;
+    const displayCode = await nextProfileDisplayCode();
 
     const created = await prisma.profile.create({
       data: {
@@ -1432,6 +1446,304 @@ export async function buildApp(opts: BuildAppOptions) {
     });
 
     return { ok: true };
+  });
+
+  // --- PILOT INVITE LINKS (DIRECT PROFILE SUBMISSION) ---
+  function computeInviteStatus(inv: {
+    revokedAt: Date | null;
+    expiresAt: Date;
+    usedCount: number;
+    maxUses: number;
+  }): 'ACTIVE' | 'USED' | 'EXPIRED' | 'REVOKED' {
+    if (inv.revokedAt) return 'REVOKED';
+    if (inv.expiresAt <= new Date()) return 'EXPIRED';
+    if (inv.usedCount >= inv.maxUses) return 'USED';
+    return 'ACTIVE';
+  }
+
+  async function resolveActiveInvite(token: string) {
+    const invite = await prisma.inviteLink.findUnique({ where: { token } });
+    if (!invite) {
+      return { ok: false as const, status: 404, error: 'Invite link not found.' };
+    }
+    if (invite.revokedAt) {
+      return {
+        ok: false as const,
+        status: 410,
+        error: 'This invite link has been revoked. Please contact Community Admin (Ashwini).'
+      };
+    }
+    if (invite.expiresAt <= new Date()) {
+      return {
+        ok: false as const,
+        status: 410,
+        error: 'This invite link has expired. Please ask Community Admin (Ashwini) for a new link.'
+      };
+    }
+    if (invite.usedCount >= invite.maxUses) {
+      return {
+        ok: false as const,
+        status: 410,
+        error: 'This invite link has already been used for the maximum allowed profiles.'
+      };
+    }
+    return { ok: true as const, invite };
+  }
+
+  app.get('/api/admin/invites', { preHandler: requireAdmin }, async () => {
+    const invites = await prisma.inviteLink.findMany({ orderBy: { createdAt: 'desc' } });
+    return {
+      invites: invites.map((inv) => ({
+        id: inv.id,
+        token: inv.token,
+        inviteeName: inv.inviteeName,
+        inviteePhone: inv.inviteePhone,
+        note: inv.note,
+        maxUses: inv.maxUses,
+        usedCount: inv.usedCount,
+        status: computeInviteStatus(inv),
+        expiresAt: inv.expiresAt.toISOString(),
+        revokedAt: inv.revokedAt ? inv.revokedAt.toISOString() : null,
+        createdAt: inv.createdAt.toISOString()
+      }))
+    };
+  });
+
+  app.post('/api/admin/invites', { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = req.currentUser!;
+    const parsed = createInviteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ error: parsed.error.issues[0]?.message || 'Invalid invite input.' });
+    }
+
+    const rawPhone = (parsed.data.inviteePhone || '').trim();
+    const formattedPhone = rawPhone ? formatIndianPhoneDisplay(rawPhone) : null;
+    const token = crypto.randomBytes(18).toString('base64url');
+    const expiresAt = new Date(Date.now() + parsed.data.expiresInDays * 24 * 60 * 60 * 1000);
+
+    const created = await prisma.inviteLink.create({
+      data: {
+        token,
+        inviteeName: parsed.data.inviteeName.trim(),
+        inviteePhone: formattedPhone,
+        note: (parsed.data.note || '').trim(),
+        maxUses: parsed.data.maxUses,
+        expiresAt,
+        createdByUserId: admin.id
+      }
+    });
+
+    await writeAuditLog(prisma, {
+      user: admin,
+      action: 'INVITE_CREATED',
+      targetId: created.id,
+      details: `Created pilot invite for ${created.inviteeName}${formattedPhone ? ` (${formattedPhone})` : ''} [max ${created.maxUses}]`,
+      ipAddress: req.ip
+    });
+
+    return reply.code(201).send({
+      invite: {
+        id: created.id,
+        token: created.token,
+        inviteeName: created.inviteeName,
+        inviteePhone: created.inviteePhone,
+        note: created.note,
+        maxUses: created.maxUses,
+        usedCount: created.usedCount,
+        status: computeInviteStatus(created),
+        expiresAt: created.expiresAt.toISOString(),
+        revokedAt: null,
+        createdAt: created.createdAt.toISOString()
+      }
+    });
+  });
+
+  app.post('/api/admin/invites/:id/revoke', { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = req.currentUser!;
+    const { id } = req.params as { id: string };
+    const existing = await prisma.inviteLink.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.code(404).send({ error: 'Invite not found.' });
+    }
+    const updated = await prisma.inviteLink.update({
+      where: { id },
+      data: { revokedAt: existing.revokedAt ?? new Date() }
+    });
+
+    await writeAuditLog(prisma, {
+      user: admin,
+      action: 'INVITE_REVOKED',
+      targetId: updated.id,
+      details: `Revoked pilot invite for ${updated.inviteeName}`,
+      ipAddress: req.ip
+    });
+
+    return {
+      invite: {
+        id: updated.id,
+        status: computeInviteStatus(updated)
+      }
+    };
+  });
+
+  app.get('/api/invites/:token', async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const check = await resolveActiveInvite(token);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
+    }
+    const inv = check.invite;
+    return {
+      valid: true,
+      inviteeName: inv.inviteeName,
+      note: inv.note,
+      maxUses: inv.maxUses,
+      usedCount: inv.usedCount,
+      remainingUses: inv.maxUses - inv.usedCount,
+      expiresAt: inv.expiresAt.toISOString()
+    };
+  });
+
+  app.post('/api/invites/:token/uploads', async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const check = await resolveActiveInvite(token);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
+    }
+    const extracted = await extractUploadBuffer(req);
+    if (!extracted.ok) {
+      return reply.code(400).send({ error: extracted.error });
+    }
+
+    try {
+      const stored = await storage.putPhoto(
+        extracted.buffer,
+        `uploads/invite-${check.invite.id}`
+      );
+      await writeAuditLog(prisma, {
+        fallbackPhone: check.invite.inviteePhone || '',
+        action: 'PHOTO_UPLOADED',
+        targetId: stored.storageKey,
+        details: `Invite upload by ${check.invite.inviteeName} (${stored.sizeBytes} bytes)`,
+        ipAddress: req.ip
+      });
+      return reply.code(201).send({
+        storageKey: stored.storageKey,
+        url: `/api/invites/${encodeURIComponent(token)}/photos/${encodeURIComponent(stored.storageKey)}`,
+        mimeType: stored.mimeType,
+        sizeBytes: stored.sizeBytes
+      });
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to process image.'
+      });
+    }
+  });
+
+  app.get('/api/invites/:token/photos/*', async (req, reply) => {
+    const { token } = req.params as { token: string; '*': string };
+    const rawKey = (req.params as { '*': string })['*'] || '';
+    const decodedKey = decodeURIComponent(rawKey);
+
+    const invite = await prisma.inviteLink.findUnique({ where: { token } });
+    if (
+      !invite ||
+      invite.revokedAt ||
+      invite.expiresAt <= new Date() ||
+      !decodedKey.startsWith(`uploads/invite-${invite.id}/`)
+    ) {
+      return reply.code(403).send({ error: 'Unauthorized invite photo access.' });
+    }
+
+    return sendStoredPhoto(decodedKey, reply);
+  });
+
+  app.post('/api/invites/:token/submit', async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const check = await resolveActiveInvite(token);
+    if (!check.ok) {
+      return reply.code(check.status).send({ error: check.error });
+    }
+    const invite = check.invite;
+
+    const parsed = createProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
+    }
+
+    const data = parsed.data;
+    const photoCheck = await verifyAndResolvePhotos(
+      data.photoKeys,
+      'MEMBER',
+      '',
+      undefined,
+      `uploads/invite-${invite.id}/`
+    );
+    if (!photoCheck.ok) {
+      return reply.code(photoCheck.status).send({ error: photoCheck.error });
+    }
+    const verifiedPhotos = photoCheck.photos;
+    const displayCode = await nextProfileDisplayCode();
+    const now = new Date();
+
+    const result = await prisma.$transaction(async (tx) => {
+      const claim = await tx.inviteLink.updateMany({
+        where: {
+          id: invite.id,
+          revokedAt: null,
+          expiresAt: { gt: now },
+          usedCount: { lt: invite.maxUses }
+        },
+        data: { usedCount: { increment: 1 } }
+      });
+      if (claim.count === 0) {
+        return null;
+      }
+      const created = await tx.profile.create({
+        data: {
+          displayCode,
+          ownerUserId: invite.createdByUserId,
+          ...mapProfileFields(data),
+          status: 'PENDING_ADMIN',
+          addressVerified: false,
+          phoneVerified: false,
+          photos: {
+            create: verifiedPhotos.map((ph, idx) => ({
+              storageKey: ph.storageKey,
+              sortOrder: idx,
+              mimeType: ph.mimeType,
+              sizeBytes: ph.sizeBytes
+            }))
+          }
+        }
+      });
+      return created;
+    });
+
+    if (!result) {
+      return reply.code(410).send({
+        error: 'This invite link is no longer active or has reached its usage limit.'
+      });
+    }
+
+    await writeAuditLog(prisma, {
+      fallbackPhone: formatIndianPhoneDisplay(data.contactPhone),
+      action: 'INVITE_PROFILE_SUBMITTED',
+      targetId: result.displayCode,
+      details: `Pilot invite (${invite.inviteeName}) submitted profile ${result.fullName} (${result.displayCode}) for admin approval`,
+      ipAddress: req.ip
+    });
+
+    return reply.code(201).send({
+      profileCode: result.displayCode,
+      fullName: result.fullName,
+      remainingUses: Math.max(0, invite.maxUses - (invite.usedCount + 1)),
+      message: `Thank you! Profile ${result.fullName} (${result.displayCode}) has been submitted for Ashwini's admin verification.`
+    });
   });
 
   return app;

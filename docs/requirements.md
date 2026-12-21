@@ -45,6 +45,7 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
 - **FR-3.3 Domain Fields & Defaults:** Profiles capture personal details (`fullName`, `gender`, `age`, `height`), community details (`gotra`, `matha`, `nakshatraRashi`, sorted `motherTongue` including `Hindi`, `Kannada`, `Marathi`, `Tamil`, `Telugu`, `Tulu`, `languagesSpoken`), education/profession, `city`, `familyOrigin`, `bio` (`10–1500` chars), parent details (`father*`, `mother*`), verified `contactPhone` (valid Indian mobile), and `residentialAddress` (`8–500` chars).
 - **FR-3.4 Mandatory Moderation:** Newly created profiles receive sequential `MV-xxxx` codes, start in `PENDING_ADMIN` status with `addressVerified = false` and `phoneVerified = false`, and do not appear in `/browse` until approved by an admin.
 - **FR-3.5 Profile Editing & Photo Management (`/profile/[id]/edit`):** Profile owners and `ADMIN` users can edit all profile fields, remove existing photos, upload new photos, or promote a photo to primary while maintaining the `2–4` unique photo bound. Non-admin owner edits reset the profile to `PENDING_ADMIN` (`addressVerified = false`, `phoneVerified = false`) for fresh admin review; `SUSPENDED` profiles can only be modified by an `ADMIN`. Removed non-seed photos that are no longer referenced are deleted from storage.
+- **FR-3.6 Personalized Pilot Invite Links (`/invite/[token]`):** Admins can generate personalized invite links (`POST /api/admin/invites`) with `inviteeName`, optional `inviteePhone` (enabling 1-tap WhatsApp sharing), optional note, `maxUses` (`1–10`), and expiry (`1–30` days), and can revoke links anytime. Invitees can upload `2–4` sanitized photos and submit profiles directly without OTP login or access to `/browse`, with submissions entering `PENDING_ADMIN`.
 
 ### FR-4: Contact Request & Privacy Gating
 - **FR-4.1 PII Redaction:** `contactPhone` and `residentialAddress` MUST be returned as `null` in all summary and detail responses unless the viewer is:
@@ -66,10 +67,10 @@ Madhwa Vivaha prioritizes **trust, simplicity, and family safety** over algorith
   - Profiles: `APPROVE` (sets `status = APPROVED`, `addressVerified = true`, `phoneVerified = true`) or `DECLINE` (`status = DECLINED`).
   - Contact Requests: `APPROVE` (unlocks PII for requester) or `HOLD` (`status = HELD`).
 - **FR-6.3 Comprehensive Audit Trail:** Every key event MUST be written to `AuditLog` with user snapshot (`userId`, `userName`, `userPhone`, `userRole`), `action`, `targetId`, `details`, and client `ipAddress`:
-  - Auth: `SIGNUP_REQUESTED`, `OTP_REQUESTED`, `LOGIN_BLOCKED_UNAPPROVED`, `LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`
+  - Auth: `SIGNUP_REQUESTED`, `OTP_REQUESTED`, `ADMIN_OTP_BLOCKED`, `LOGIN_BLOCKED_UNAPPROVED`, `ADMIN_LOGIN_SUCCESS`, `ADMIN_LOGIN_FAILED`, `ADMIN_LOGIN_LOCKED`, `LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`
   - Discovery: `SEARCH_FILTERED`, `PROFILE_VIEWED`
-  - Submissions & Privacy: `PHOTO_UPLOADED`, `PROFILE_CREATED`, `PROFILE_UPDATED`, `CONTACT_REQUESTED`, `PROFILE_REPORTED`
-  - Admin Decisions: `ADMIN_REGISTRATION_DECISION`, `ADMIN_PROFILE_DECISION`, `ADMIN_CONTACT_DECISION`, `ADMIN_REPORT_RESOLVED`
+  - Submissions & Privacy: `PHOTO_UPLOADED`, `PROFILE_CREATED`, `PROFILE_UPDATED`, `INVITE_PROFILE_SUBMITTED`, `CONTACT_REQUESTED`, `PROFILE_REPORTED`
+  - Admin Decisions: `ADMIN_PASSWORD_CHANGED`, `INVITE_CREATED`, `INVITE_REVOKED`, `ADMIN_REGISTRATION_DECISION`, `ADMIN_PROFILE_DECISION`, `ADMIN_CONTACT_DECISION`, `ADMIN_REPORT_RESOLVED`
 - **FR-6.4 Analytics Console:** `GET /api/admin/audit` aggregates platform metrics (total users, total logins, unique logged-in users, total profile views, profile counts by status, contact request counts, open reports, total audit events), top 5 viewed profiles, per-user login/action summaries, and filterable audit logs (by category `ALL`/`AUTH`/`VIEWS`/`CONTACTS`/`PROFILES`/`ADMIN` and keyword search).
 
 ---

@@ -102,6 +102,21 @@ export const changeAdminPasswordSchema = z.object({
     .max(128, 'New password must be 128 characters or fewer.')
 });
 
+export const createInviteSchema = z.object({
+  inviteeName: z.string().trim().min(2, 'Invitee name is required (min 2 chars).').max(120),
+  inviteePhone: z
+    .string()
+    .trim()
+    .refine((val) => !val || isValidIndianPhone(val), {
+      message: 'Please enter a valid 10-digit Indian mobile number (or leave blank).'
+    })
+    .optional()
+    .default(''),
+  note: z.string().trim().max(200).optional().default(''),
+  maxUses: z.coerce.number().int().min(1).max(10).default(1),
+  expiresInDays: z.coerce.number().int().min(1).max(30).default(7)
+});
+
 export const createProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name is required').max(120),
   gender: z.enum(['BRIDE', 'GROOM']),

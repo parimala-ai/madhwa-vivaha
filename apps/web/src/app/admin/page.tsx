@@ -40,6 +40,19 @@ interface AdminReportItem {
   reason: string;
 }
 
+interface AdminInviteItem {
+  id: string;
+  token: string;
+  inviteeName: string;
+  inviteePhone: string | null;
+  note: string;
+  maxUses: number;
+  usedCount: number;
+  status: 'ACTIVE' | 'USED' | 'EXPIRED' | 'REVOKED';
+  expiresAt: string;
+  createdAt: string;
+}
+
 function formatTs(iso: string | null) {
   if (!iso) return '—';
   try {
@@ -58,11 +71,19 @@ export default function AdminPage() {
   const router = useRouter();
   const { user, authLoading, adminCounts, setAdminCounts, logout, showToast } = useApp();
 
-  const [tab, setTab] = useState<'registrations' | 'profiles' | 'contacts' | 'reports' | 'audit'>('registrations');
+  const [tab, setTab] = useState<'registrations' | 'profiles' | 'contacts' | 'reports' | 'invites' | 'audit'>('registrations');
   const [pendingRegistrations, setPendingRegistrations] = useState<AdminRegistrationItem[]>([]);
   const [pendingProfiles, setPendingProfiles] = useState<ProfileDetail[]>([]);
   const [pendingContacts, setPendingContacts] = useState<AdminContactItem[]>([]);
   const [openReports, setOpenReports] = useState<AdminReportItem[]>([]);
+  const [invites, setInvites] = useState<AdminInviteItem[]>([]);
+  const [inviteeName, setInviteeName] = useState('');
+  const [inviteePhone, setInviteePhone] = useState('');
+  const [inviteNote, setInviteNote] = useState('');
+  const [inviteMaxUses, setInviteMaxUses] = useState('1');
+  const [inviteDays, setInviteDays] = useState('7');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [latestCreatedInvite, setLatestCreatedInvite] = useState<AdminInviteItem | null>(null);
   const [analytics, setAnalytics] = useState<AdminAuditAnalytics | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [auditCategory, setAuditCategory] = useState('ALL');
@@ -117,6 +138,16 @@ export default function AdminPage() {
     }
   }, [user, auditCategory, auditSearch, setAdminCounts, showToast]);
 
+  const loadInvites = useCallback(async () => {
+    if (!user || user.role !== 'ADMIN') return;
+    try {
+      const data = await apiFetch<{ invites: AdminInviteItem[] }>('/api/admin/invites');
+      setInvites(data.invites);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Failed to load invites.');
+    }
+  }, [user, showToast]);
+
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
@@ -126,8 +157,66 @@ export default function AdminPage() {
     if (user.role === 'ADMIN') {
       loadQueue();
       if (tab === 'audit') loadAudit();
+      if (tab === 'invites') loadInvites();
     }
-  }, [authLoading, user, router, tab, loadQueue, loadAudit]);
+  }, [authLoading, user, router, tab, loadQueue, loadAudit, loadInvites]);
+
+  async function handleCreateInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (inviteeName.trim().length < 2 || inviteBusy) return;
+    setInviteBusy(true);
+    try {
+      const res = await apiFetch<{ invite: AdminInviteItem }>('/api/admin/invites', {
+        method: 'POST',
+        body: JSON.stringify({
+          inviteeName: inviteeName.trim(),
+          inviteePhone: inviteePhone.trim(),
+          note: inviteNote.trim(),
+          maxUses: Number(inviteMaxUses),
+          expiresInDays: Number(inviteDays)
+        })
+      });
+      setLatestCreatedInvite(res.invite);
+      setInviteeName('');
+      setInviteePhone('');
+      setInviteNote('');
+      showToast(`Created invite link for ${res.invite.inviteeName}`);
+      await loadInvites();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create invite.');
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
+  async function handleRevokeInvite(id: string) {
+    try {
+      await apiFetch(`/api/admin/invites/${encodeURIComponent(id)}/revoke`, {
+        method: 'POST',
+        body: '{}'
+      });
+      showToast('Invite link revoked.');
+      await loadInvites();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to revoke invite.');
+    }
+  }
+
+  function inviteShareUrl(token: string) {
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}/invite/${token}`;
+    }
+    return `/invite/${token}`;
+  }
+
+  function inviteWhatsAppHref(inv: AdminInviteItem) {
+    const link = inviteShareUrl(inv.token);
+    const msg = `Namaskara ${inv.inviteeName}, here is your personalized Madhwa Vivaha pilot link to submit a profile (valid up to ${inv.maxUses} ${inv.maxUses === 1 ? 'profile' : 'profiles'}): ${link}`;
+    if (inv.inviteePhone) {
+      return buildWhatsAppUrl(inv.inviteePhone, msg) || `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    }
+    return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  }
 
   async function handleRegistrationDecision(reg: AdminRegistrationItem, decision: 'APPROVE' | 'DECLINE') {
     try {
@@ -367,7 +456,14 @@ export default function AdminPage() {
           <button
             type="button"
             role="tab"
-            style={{ gridColumn: '1 / -1' }}
+            className={`seg-btn ${tab === 'invites' ? 'active' : ''}`}
+            onClick={() => setTab('invites')}
+          >
+            Pilot Invites
+          </button>
+          <button
+            type="button"
+            role="tab"
             className={`seg-btn ${tab === 'audit' ? 'active' : ''}`}
             onClick={() => setTab('audit')}
           >
@@ -681,6 +777,192 @@ export default function AdminPage() {
                 </article>
               ))
             )}
+          </section>
+        ) : null}
+
+        {tab === 'invites' ? (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="card">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="material-symbols-outlined primary-text" style={{ fontSize: 22 }} aria-hidden="true">
+                  add_link
+                </span>
+                <h2 className="t-title-lg">Create Personalized Pilot Invite</h2>
+              </div>
+              <p className="t-body-md muted">
+                Generate a private submission link for a family to add their profile without OTP or browse access.
+              </p>
+              <form onSubmit={handleCreateInvite} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field">
+                  <span className="t-label-md">Invitee Name *</span>
+                  <input
+                    className="input"
+                    type="text"
+                    required
+                    value={inviteeName}
+                    onChange={(e) => setInviteeName(e.target.value)}
+                    placeholder="e.g. Sri Venkatesh Kulkarni"
+                  />
+                </label>
+                <label className="field">
+                  <span className="t-label-md">Invitee Indian Mobile (Optional, for WhatsApp)</span>
+                  <input
+                    className="input input-mono tabular-nums"
+                    type="tel"
+                    inputMode="numeric"
+                    value={inviteePhone}
+                    onChange={(e) => setInviteePhone(e.target.value)}
+                    placeholder="+91 98450 12345"
+                  />
+                </label>
+                <label className="field">
+                  <span className="t-label-md">Personal Note Shown on Form (Optional)</span>
+                  <input
+                    className="input"
+                    type="text"
+                    value={inviteNote}
+                    onChange={(e) => setInviteNote(e.target.value)}
+                    placeholder="e.g. For your daughter's profile"
+                  />
+                </label>
+                <div className="grid-2">
+                  <label className="field">
+                    <span className="t-label-md">Max Profiles</span>
+                    <select
+                      className="select"
+                      value={inviteMaxUses}
+                      onChange={(e) => setInviteMaxUses(e.target.value)}
+                    >
+                      <option value="1">1 Profile (Single Use)</option>
+                      <option value="2">2 Profiles</option>
+                      <option value="3">3 Profiles</option>
+                      <option value="5">5 Profiles</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span className="t-label-md">Expires In</span>
+                    <select
+                      className="select"
+                      value={inviteDays}
+                      onChange={(e) => setInviteDays(e.target.value)}
+                    >
+                      <option value="3">3 Days</option>
+                      <option value="7">7 Days</option>
+                      <option value="14">14 Days</option>
+                      <option value="30">30 Days</option>
+                    </select>
+                  </label>
+                </div>
+                <button type="submit" className="btn btn-primary btn-lg" disabled={inviteBusy}>
+                  {inviteBusy ? 'Creating…' : 'Generate Personalized Link'}
+                </button>
+              </form>
+            </div>
+
+            {latestCreatedInvite ? (
+              <div className="alert-banner alert-success" style={{ flexDirection: 'column', gap: 10 }}>
+                <span className="t-label-lg">
+                  Link ready for {latestCreatedInvite.inviteeName}!
+                </span>
+                <span className="t-mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+                  {inviteShareUrl(latestCreatedInvite.token)}
+                </span>
+                <div className="grid-2">
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    onClick={() => {
+                      const url = inviteShareUrl(latestCreatedInvite.token);
+                      if (navigator.clipboard?.writeText) {
+                        navigator.clipboard.writeText(url).catch(() => {});
+                      }
+                      showToast('Invite link copied!');
+                    }}
+                  >
+                    Copy Link
+                  </button>
+                  <a
+                    href={inviteWhatsAppHref(latestCreatedInvite)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-primary"
+                  >
+                    Send on WhatsApp
+                  </a>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="card">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <h2 className="t-title-lg">Issued Invite Links ({invites.length})</h2>
+                <button type="button" className="btn btn-subtle btn-sm" onClick={loadInvites}>
+                  Refresh
+                </button>
+              </div>
+              {invites.length === 0 ? (
+                <p className="t-body-md muted">No pilot invite links created yet.</p>
+              ) : (
+                invites.map((inv) => {
+                  const active = inv.status === 'ACTIVE';
+                  return (
+                    <div key={inv.id} className="audit-row" style={{ gap: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span className="t-label-lg">{inv.inviteeName}</span>
+                        <span
+                          className={`badge ${
+                            active
+                              ? 'badge-success'
+                              : inv.status === 'USED'
+                                ? 'badge-tint'
+                                : 'badge-error'
+                          }`}
+                        >
+                          {inv.status}
+                        </span>
+                      </div>
+                      <div className="t-body-md muted tabular-nums">
+                        {inv.inviteePhone ? `${inv.inviteePhone} • ` : ''}
+                        Used {inv.usedCount}/{inv.maxUses} • Expires {formatTs(inv.expiresAt)}
+                      </div>
+                      {inv.note ? <div className="t-body-md">{inv.note}</div> : null}
+                      {active ? (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-subtle btn-sm"
+                            onClick={() => {
+                              const url = inviteShareUrl(inv.token);
+                              if (navigator.clipboard?.writeText) {
+                                navigator.clipboard.writeText(url).catch(() => {});
+                              }
+                              showToast('Invite link copied!');
+                            }}
+                          >
+                            Copy Link
+                          </button>
+                          <a
+                            href={inviteWhatsAppHref(inv)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-secondary btn-sm"
+                          >
+                            WhatsApp
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleRevokeInvite(inv.id)}
+                          >
+                            Revoke
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </section>
         ) : null}
 

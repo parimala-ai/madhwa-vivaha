@@ -63,7 +63,26 @@ model User {
   reviewedRequests ContactRequest[] @relation("ContactReviewer")
   reports               Report[]              @relation("ReportAuthor")
   reviewedRegistrations RegistrationRequest[] @relation("RegistrationReviewer")
+  createdInvites        InviteLink[]          @relation("InviteCreator")
   auditLogs             AuditLog[]
+}
+
+model InviteLink {
+  id              String    @id @default(cuid())
+  token           String    @unique
+  inviteeName     String
+  inviteePhone    String?
+  note            String    @default("")
+  maxUses         Int       @default(1)
+  usedCount       Int       @default(0)
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdByUserId String
+  createdAt       DateTime  @default(now())
+
+  createdBy User @relation("InviteCreator", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt(sort: Desc)])
 }
 
 model RegistrationRequest {

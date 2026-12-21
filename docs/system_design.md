@@ -64,6 +64,7 @@ erDiagram
 
 ### Core Tables & Key Constraints
 - **`RegistrationRequest`**: `phone` (`@unique`), `phoneDisplay`, `name`, `referredBy`, `status` (`PENDING_ADMIN | APPROVED | DECLINED`), `reviewedByUserId`, `reviewedAt`. Indexed on `[status, createdAt(sort: Desc)]`.
+- **`InviteLink`**: `token` (`@unique`, 24-char `base64url`), `inviteeName`, `inviteePhone`, `note`, `maxUses`, `usedCount`, `expiresAt`, `revokedAt`, `createdByUserId`. Enables submission-only pilot onboarding without exposing `/browse` or creating `User` accounts.
 - **`User`**: `phone` (`@unique`, normalized `+91XXXXXXXXXX`), `phoneDisplay`, `name`, `role` (`MEMBER | ADMIN`), `consentAcceptedAt`. Only created when seeded or when a `RegistrationRequest` is approved by an `ADMIN`.
 - **`OtpChallenge`**: `phone`, `codeHash`, `attempts` (max 5), `expiresAt`, `consumedAt`. Indexed by `@@index([phone, createdAt(sort: Desc)])`.
 - **`Session`**: `tokenHash` (`@unique`), `userId`, `userAgent`, `ipAddress`, `expiresAt`. Cascades on user deletion; indexed on `[userId]` and `[expiresAt]`.
@@ -139,6 +140,10 @@ stateDiagram-v2
 | **Requests** | `POST /api/contact-requests` | `requireAuth` | Creates (or returns active duplicate) `PENDING_ADMIN` request against an `APPROVED` profile. |
 | **Requests** | `GET /api/my-requests` | `requireAuth` | Returns requester's contact requests (with PII unlocked only when `APPROVED`) and user's submitted profiles. |
 | **Reports** | `POST /api/reports` | `requireAuth` | Creates an `OPEN` report on any profile and logs `PROFILE_REPORTED`. |
+| **Pilot Invites** | `GET /api/invites/:token` | Public (Token) | Returns personalized greeting metadata (`inviteeName`, `remainingUses`) if active; `404`/`410` otherwise. |
+| **Pilot Invites** | `POST /api/invites/:token/uploads` & `GET /api/invites/:token/photos/*` | Public (Token-Scoped) | Sanitizes draft uploads under `uploads/invite-<id>/` and gates preview strictly to that invite's prefix. |
+| **Pilot Invites** | `POST /api/invites/:token/submit` | Public (Token-Scoped) | Atomically increments `usedCount`, creates `PENDING_ADMIN` profile (`ownerUserId = invite.createdByUserId`), logs `INVITE_PROFILE_SUBMITTED`. |
+| **Admin** | `GET` / `POST /api/admin/invites`, `POST /api/admin/invites/:id/revoke` | `requireAdmin` | Creates, lists, and revokes personalized pilot invite links (`INVITE_CREATED`, `INVITE_REVOKED`). |
 | **Admin** | `GET /api/admin/queue` | `requireAdmin` | Lists `PENDING_ADMIN` sign-up requests, profiles (unredacted), contacts, `OPEN` reports, and badge counts. |
 | **Admin** | `POST /api/admin/registrations/:id/decision` | `requireAdmin` | Approves sign-up (creates `MEMBER` account) or declines (`DECLINED`). |
 | **Admin** | `POST /api/admin/profiles/:code/decision` | `requireAdmin` | Approves (`APPROVED` + sets verified flags) or declines (`DECLINED`) a profile. |

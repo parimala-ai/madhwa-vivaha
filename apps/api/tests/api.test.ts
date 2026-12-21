@@ -55,7 +55,7 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
   beforeAll(async () => {
     tmpUploads = await fs.mkdtemp(path.join(os.tmpdir(), 'mv-test-uploads-'));
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "${testSchema}"."AuditLog", "${testSchema}"."Report", "${testSchema}"."ContactRequest", "${testSchema}"."ProfilePhoto", "${testSchema}"."Profile", "${testSchema}"."RegistrationRequest", "${testSchema}"."Session", "${testSchema}"."OtpChallenge", "${testSchema}"."User" RESTART IDENTITY CASCADE`
+      `TRUNCATE TABLE "${testSchema}"."AuditLog", "${testSchema}"."Report", "${testSchema}"."ContactRequest", "${testSchema}"."ProfilePhoto", "${testSchema}"."Profile", "${testSchema}"."InviteLink", "${testSchema}"."RegistrationRequest", "${testSchema}"."Session", "${testSchema}"."OtpChallenge", "${testSchema}"."User" RESTART IDENTITY CASCADE`
     );
     await prisma.user.createMany({
       data: [
@@ -555,6 +555,120 @@ describe('Madhwa Vivaha API & Security Integration Tests', () => {
     expect(
       auditAfterEdit.events.some((e: { action: string }) => e.action === 'PROFILE_UPDATED')
     ).toBe(true);
+  });
+
+  it('supports personalized single-use pilot invite links, scoped uploads, and revocation', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/admin-login',
+      payload: { phone: '+91 88976 13936', password: 'TestAdmin@2026' }
+    });
+    expect(adminLogin.statusCode).toBe(200);
+    const adminToken = adminLogin.json().token as string;
+
+    const createInvite = await app.inject({
+      method: 'POST',
+      url: '/api/admin/invites',
+      headers: { 'x-session-token': adminToken },
+      payload: {
+        inviteeName: 'Sri Venkatesh Rao',
+        inviteePhone: '9845099887',
+        note: 'Pilot invitation for daughter profile',
+        maxUses: 1,
+        expiresInDays: 7
+      }
+    });
+    expect(createInvite.statusCode).toBe(201);
+    const inviteToken = createInvite.json().invite.token as string;
+
+    // Metadata endpoint shows personalized greeting without leaking private creator info
+    const metaRes = await app.inject({
+      method: 'GET',
+      url: `/api/invites/${inviteToken}`
+    });
+    expect(metaRes.statusCode).toBe(200);
+    expect(metaRes.json().inviteeName).toBe('Sri Venkatesh Rao');
+    expect(metaRes.json().remainingUses).toBe(1);
+
+    // Invitee uploads 2 photos scoped to the invite token
+    const pngBuf = await makeSamplePngBuffer();
+    const dataUrl = `data:image/png;base64,${pngBuf.toString('base64')}`;
+    const up1 = await app.inject({
+      method: 'POST',
+      url: `/api/invites/${inviteToken}/uploads`,
+      payload: { dataUrl }
+    });
+    const up2 = await app.inject({
+      method: 'POST',
+      url: `/api/invites/${inviteToken}/uploads`,
+      payload: { dataUrl }
+    });
+    expect(up1.statusCode).toBe(201);
+    expect(up2.statusCode).toBe(201);
+    const k1 = up1.json().storageKey as string;
+    const k2 = up2.json().storageKey as string;
+
+    // Scoped invite photo preview works, while non-invite paths are blocked
+    const previewOk = await app.inject({
+      method: 'GET',
+      url: `/api/invites/${inviteToken}/photos/${encodeURIComponent(k1)}`
+    });
+    expect(previewOk.statusCode).toBe(200);
+    const previewBlocked = await app.inject({
+      method: 'GET',
+      url: `/api/invites/${inviteToken}/photos/${encodeURIComponent('uploads/other/fake.webp')}`
+    });
+    expect(previewBlocked.statusCode).toBe(403);
+
+    // Submit profile via invite -> enters PENDING_ADMIN & consumes single-use invite
+    const submitRes = await app.inject({
+      method: 'POST',
+      url: `/api/invites/${inviteToken}/submit`,
+      payload: {
+        fullName: 'Shruti Rao',
+        gender: 'BRIDE',
+        age: 25,
+        gotra: 'Vasishta',
+        matha: 'Raghavendra Matha',
+        education: 'B.E. (ECE)',
+        city: 'Bengaluru',
+        bio: 'Family-oriented engineer invited during pilot phase.',
+        contactPhone: '+91 98450 99887',
+        residentialAddress: '#14 Jayanagar 4th Block Bengaluru 560011',
+        photoKeys: [k1, k2]
+      }
+    });
+    expect(submitRes.statusCode).toBe(201);
+    expect(submitRes.json().remainingUses).toBe(0);
+
+    // Reusing exhausted single-use invite fails with 410
+    const reusedMeta = await app.inject({
+      method: 'GET',
+      url: `/api/invites/${inviteToken}`
+    });
+    expect(reusedMeta.statusCode).toBe(410);
+
+    // Revoking a fresh invite blocks it immediately
+    const secondInvite = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/admin/invites',
+        headers: { 'x-session-token': adminToken },
+        payload: { inviteeName: 'Revoke Test Family', maxUses: 2, expiresInDays: 7 }
+      })
+    ).json().invite;
+    const revokeRes = await app.inject({
+      method: 'POST',
+      url: `/api/admin/invites/${secondInvite.id}/revoke`,
+      headers: { 'x-session-token': adminToken },
+      payload: {}
+    });
+    expect(revokeRes.statusCode).toBe(200);
+    const revokedMeta = await app.inject({
+      method: 'GET',
+      url: `/api/invites/${secondInvite.token}`
+    });
+    expect(revokedMeta.statusCode).toBe(410);
   });
 
   it('supports admin password rotation and locks after 5 failed password attempts', async () => {
